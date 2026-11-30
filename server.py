@@ -3,6 +3,8 @@ import re
 import sys
 import time
 import json
+import html
+import socket
 import secrets
 import shutil
 import hashlib
@@ -15,12 +17,16 @@ from typing import Optional, List, Dict, Any
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Body, Query, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 import uvicorn
 import requests
+import psutil
+import segno
+import ipaddress
 
 import paths
 import scanner
+import epic_account
 import sgdb
 import store
 
@@ -71,7 +77,9 @@ DEFAULT_DATA = {
         "store_enabled": {"steam": True, "epic": True, "xbox": True},
         "store_favorites": [],
         "sgdb_key": "",
-        "itad_key": ""
+        "itad_key": "",
+        "steam_web_api_key": "",
+        "steam_id": ""
     },
 
     "custom_games": [],
@@ -115,11 +123,26 @@ def save_data(data: Dict[str, Any]):
                     pass
 
 def _open_uri(uri):
-    """Apre un URI/URL con l'app predefinita di Windows (fallback per i test su altri sistemi)."""
+    """Apre un URI/URL chiedendo a Windows di mostrare l'app in primo piano."""
     if hasattr(os, "startfile"):
-        os.startfile(uri)  # solo Windows
+        import ctypes
+        from ctypes import wintypes
+
+        shell32 = ctypes.windll.shell32
+        shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                          wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
+        shell32.ShellExecuteW.restype = ctypes.c_void_p
+        # Consente al processo avviato dal gesto del gamepad di prendere il foreground.
+        user32 = ctypes.windll.user32
+        user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+        user32.AllowSetForegroundWindow.restype = wintypes.BOOL
+        user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
+        result = shell32.ShellExecuteW(None, "open", str(uri), None, None, 5)  # SW_SHOW
+        if int(result or 0) <= 32:
+            raise OSError(f"ShellExecuteW non ha aperto l'URI (codice {int(result or 0)})")
     else:
-        webbrowser.open(uri)
+        if not webbrowser.open(uri, new=2, autoraise=True):
+            raise OSError("Nessun browser ha accettato l'URI")
 
 def _start_file(path):
     """Avvia un .exe/.lnk/.bat scelto dall'utente (ShellExecute: gestisce anche l'elevazione)."""
@@ -279,6 +302,8 @@ def get_settings():
     st = _settings_with_defaults(data)
     st["sgdb_enabled"] = bool(st.pop("sgdb_key", ""))
     st["itad_enabled"] = bool(st.pop("itad_key", ""))
+    st["steam_library_enabled"] = bool(st.pop("steam_web_api_key", "") and st.get("steam_id"))
+    st["epic_library_enabled"] = epic_account.is_connected()
     return st
 
 @app.post("/api/settings")
@@ -287,7 +312,7 @@ def update_settings(payload: Dict[str, Any] = Body(...)):
     cur_settings = data.setdefault("settings", {})
     # la chiave SteamGridDB si cambia solo da /api/sgdb/key
     for k, v in payload.items():
-        if k in ("sgdb_key", "sgdb_enabled", "itad_key", "itad_enabled"):
+        if k in ("sgdb_key", "sgdb_enabled", "itad_key", "itad_enabled", "steam_web_api_key", "steam_library_enabled", "epic_library_enabled"):
             continue            # le chiavi si cambiano solo dagli endpoint dedicati
         if isinstance(v, dict) and isinstance(cur_settings.get(k), dict):
             cur_settings[k].update(v)
@@ -297,7 +322,590 @@ def update_settings(payload: Dict[str, Any] = Body(...)):
     out = _settings_with_defaults(data)
     out["sgdb_enabled"] = bool(out.pop("sgdb_key", ""))
     out["itad_enabled"] = bool(out.pop("itad_key", ""))
+    out["steam_library_enabled"] = bool(out.pop("steam_web_api_key", "") and out.get("steam_id"))
+    out["epic_library_enabled"] = epic_account.is_connected()
     return {"status": "ok", "settings": out}
+
+
+# Steam owned games are held only in memory; credentials remain in FEYORA's local settings.
+_steam_library_cache = {"at": 0, "steam_id": "", "games": []}
+_steam_setup_lock = threading.RLock()
+_steam_setup = None
+def _request_steam_owned_games(key, steam_id):
+    response = requests.get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/", params={
+        "key": key, "steamid": steam_id, "include_appinfo": 1, "include_played_free_games": 1
+    }, timeout=15)
+    response.raise_for_status()
+    games = response.json().get("response", {}).get("games")
+    if games is None:
+        raise ValueError("Steam game details are not visible")
+    return games
+
+def _steam_owned_games(force=False):
+    data = load_data()
+    st = _settings_with_defaults(data)
+    key, steam_id = st.get("steam_web_api_key", ""), str(st.get("steam_id", "")).strip()
+    if not key or not steam_id:
+        raise HTTPException(status_code=400, detail="Configura Steam ID e chiave Web API nelle impostazioni Libreria.")
+    if not force and _steam_library_cache["steam_id"] == steam_id and time.time() - _steam_library_cache["at"] < 300:
+        return _steam_library_cache["games"]
+    try:
+        games = _request_steam_owned_games(key, steam_id)
+        _steam_library_cache.update(at=time.time(), steam_id=steam_id, games=games)
+        return games
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Steam non ha restituito la libreria. Verifica la chiave, lo SteamID e la privacy del profilo.")
+
+
+def _steam_lan_address():
+    candidates = []
+    for iface, addresses in psutil.net_if_addrs().items():
+        stats = psutil.net_if_stats().get(iface)
+        if stats and not stats.isup:
+            continue
+        for addr in addresses:
+            if addr.family != socket.AF_INET or not addr.address or not addr.netmask:
+                continue
+            ip = ipaddress.ip_address(addr.address)
+            if ip.is_private and not ip.is_loopback and not ip.is_link_local:
+                try:
+                    network = ipaddress.ip_network(f"{addr.address}/{addr.netmask}", strict=False)
+                except ValueError:
+                    continue
+                candidates.append((addr.address, network))
+    # Prefer a typical home LAN address over VPN/virtual adapter ranges.
+    candidates.sort(key=lambda item: (0 if item[0].startswith(("192.168.", "10.")) else 1, item[0]))
+    return candidates[0] if candidates else (None, None)
+
+
+def _steam_pair_is_current(token):
+    with _steam_setup_lock:
+        pair = _steam_setup
+        return pair if pair and secrets.compare_digest(str(pair.get("token", "")), str(token)) and time.time() < pair["expires"] else None
+
+
+def _steam_pair_origin_allowed(origin, pair, *, method="", path=""):
+    if not origin:
+        return True
+    try:
+        received = urllib.parse.urlsplit(origin)
+        expected = urllib.parse.urlsplit(pair["base_url"])
+        matches = (received.scheme == expected.scheme
+                   and received.hostname == expected.hostname
+                   and received.port == expected.port
+                   and received.username is None and received.password is None
+                   and received.path in ("", "/")
+                   and not received.query and not received.fragment)
+    except (KeyError, ValueError):
+        matches = False
+    if matches:
+        return True
+    # The Helper uses a one-time QR token and the middleware also restricts Host
+    # and client IP to the local network. Mobile browsers can send opaque Origins
+    # for same-page form submissions, so allow only these exact POST actions.
+    if method.upper() != "POST":
+        return False
+    if path.startswith("/save-key/"):
+        return True
+    return path in {
+        f"/epic/start/{pair.get('token', '')}",
+        f"/epic/submit/{pair.get('token', '')}",
+    }
+
+
+def _steam_pair_stop(token=None):
+    global _steam_setup
+    with _steam_setup_lock:
+        pair = _steam_setup
+        if not pair or (token and not secrets.compare_digest(pair.get("token", ""), str(token))):
+            return
+        _steam_setup = None
+    pair["server"].should_exit = True
+    try:
+        pair["socket"].close()
+    except OSError:
+        pass
+
+
+steam_pair_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+@steam_pair_app.middleware("http")
+async def steam_pair_guard(request: Request, call_next):
+    token = request.url.path.rsplit("/", 1)[-1]
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        return JSONResponse({"detail": "Sessione QR scaduta o non valida."}, status_code=404)
+    host = request.headers.get("host", "").lower()
+    if host != f"{pair['ip']}:{pair['port']}".lower():
+        return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+    client_ip = request.client.host if request.client else ""
+    try:
+        if ipaddress.ip_address(client_ip) not in pair["network"]:
+            return JSONResponse({"detail": "Accesso consentito solo dalla rete locale."}, status_code=403)
+    except ValueError:
+        return JSONResponse({"detail": "Forbidden client"}, status_code=403)
+    origin = request.headers.get("origin")
+    if not _steam_pair_origin_allowed(
+            origin, pair, method=request.method, path=request.url.path):
+        return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    return response
+
+
+def _feyora_helper_page(token, language="it", message="", epic_login_url=""):
+    english = not str(language).lower().startswith("it")
+    tr = (lambda it, en: en) if english else (lambda it, en: it)
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        return "<!doctype html><html><meta charset=utf-8><title>FEYORA Helper</title><p>Sessione scaduta. Torna a FEYORA e genera un nuovo QR.</p></html>"
+
+    steam_verified = bool(pair.get("steam_id"))
+    steam_connected = pair.get("status") == "complete" or bool((pair.get("existing_accounts") or {}).get("steam"))
+    steam_state = tr("Connesso a FEYORA", "Connected to FEYORA") if steam_connected else (tr("Accesso verificato", "Sign-in verified") if steam_verified else tr("Non connesso", "Not connected"))
+    if steam_connected:
+        steam_action = f'<span class="state-pill connected">✓ {tr("Connesso", "Connected")}</span>'
+    elif steam_verified:
+        steam_action = f'<span class="state-pill pending">{tr("Completa configurazione", "Finish setup")}</span>'
+    else:
+        steam_action = f'<a class="primary" href="/login/{token}">{tr("Connetti a Steam", "Connect to Steam")}</a>'
+
+    key_form = ""
+    if steam_verified and pair.get("status") != "complete":
+        key_form = f'''<section class="key-panel"><h2>{tr("Completa il collegamento Steam", "Finish connecting Steam")}</h2><p>{tr("Crea o recupera la tua chiave Web API Steam.", "Create or retrieve your Steam Web API key.")}</p>
+<form method="post" action="/save-key/{token}" autocomplete="off"><label for="steam-api-key">{tr("Chiave Web API Steam", "Steam Web API key")}</label>
+<input id="steam-api-key" name="key" type="password" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="32" maxlength="32" pattern="[a-fA-F0-9]{{32}}" placeholder="32 caratteri">
+<button class="primary" type="submit">{tr("Verifica e collega", "Verify and connect")}</button></form>
+<a class="secondary" href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">{tr("Apri la pagina API di Steam", "Open Steam API page")}</a>
+<small>{tr("Attenzione: la chiave viene inviata tramite HTTP sulla rete Wi-Fi locale. Usalo solo su una rete fidata; puoi revocarla dalla pagina Steam. La chiave viene salvata solo sul PC.", "Warning: the key is sent over HTTP on your local Wi-Fi. Use only on a trusted network; you can revoke it on Steam. The key is saved only on the PC.")}</small></section>'''
+
+    notice = html.escape(message) if message else (
+        tr("Grande! Steam è connesso a FEYORA.", "Great! Steam is connected to FEYORA.") if pair.get("status") == "complete" else
+        (tr("Accesso Steam verificato. Completa il passaggio della chiave API qui sotto.", "Steam sign-in verified. Finish the API key step below.") if steam_verified else
+         tr("Qui puoi vedere gli account collegati e avviare la configurazione disponibile.", "See connected accounts and start an available setup here.")))
+    epic_connected = epic_account.is_connected()
+    notice_class = "ok" if epic_connected else "error" if message else ("ok" if pair.get("status") == "complete" else "")
+    epic_status = tr("Account Epic collegato a FEYORA.", "Epic account connected to FEYORA.") if epic_connected else tr("Accedi a Epic dal browser, poi incolla qui il codice di ritorno.", "Sign in to Epic in your browser, then paste the return code here.")
+    epic_state = tr("Connesso a FEYORA", "Connected to FEYORA") if epic_connected else tr("Non connesso", "Not connected")
+    if epic_connected:
+        epic_action = f'<span class="state-pill connected">{tr("Già collegato", "Already connected")}</span>'
+    elif epic_login_url:
+        login_href = html.escape(epic_login_url, quote=True)
+        epic_action = f'''<a class="primary" href="{login_href}" target="_blank" rel="noopener noreferrer">{tr("Apri Epic e accedi", "Open Epic and sign in")}</a>
+<form class="epic-code-form" method="post" action="/epic/submit/{token}"><label for="epic-callback">{tr("Codice o URL di ritorno Epic", "Epic return code or URL")}</label>
+<input id="epic-callback" name="callback" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="4096" placeholder="authorizationCode Epic">
+<button class="primary" type="submit">{tr("Completa il collegamento", "Finish connecting")}</button>
+<small>{tr("Dopo l'accesso, copia l'URL mostrato dal browser (o il solo codice) e incollalo qui. Il codice è monouso; i token restano sul PC.", "After signing in, copy the URL shown by the browser (or just its code) and paste it here. The code is single-use; tokens stay on this PC.")}</small></form>'''
+    else:
+        epic_action = f'<form method="post" action="/epic/start/{token}"><button class="primary" type="submit">{tr("Collega Epic Games", "Connect Epic Games")}</button></form>'
+    xbox_status = tr("Integrazione non ancora disponibile", "Integration not available yet")
+    return f"""<!doctype html><html lang="{'en' if english else 'it'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>FEYORA Helper</title>
+<style>*{{box-sizing:border-box}}body{{margin:0;padding:22px;background:#0b0e14;color:#f1f0f7;font:16px/1.5 Manrope,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}}main{{width:min(100%,780px);padding:clamp(22px,5vw,40px);border:1px solid #343943;border-radius:24px;background:#171a22;box-shadow:0 24px 70px #0009}}.brand{{display:flex;align-items:center;gap:11px;color:#c8bfff;font:800 14px Sora,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase}}.brand-icon{{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;background:#28243b;color:#c8bfff;font-size:21px}}h1{{margin:24px 0 8px;font:800 clamp(1.45rem,5vw,2rem)/1.2 Sora,system-ui,sans-serif}}h2{{font:750 1.1rem/1.3 Sora,system-ui,sans-serif}}p{{color:#b8b8c5;line-height:1.55}}.notice{{margin:18px 0;padding:12px 15px;border:1px solid #343943;border-radius:13px;background:#11141b;color:#dedce8}}.ok{{color:#9de2b3;border-color:#385845}}.error{{color:#ffb4ab;border-color:#70413e}}.stores{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px;margin-top:18px}}.store{{min-width:0;padding:17px;border:1px solid #343943;border-radius:16px;background:#11141b}}.store-head{{display:flex;align-items:center;justify-content:space-between;gap:8px}}.store h2{{margin:0}}.store p{{min-height:44px;margin:9px 0 12px;font-size:13px}}.state-pill{{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:5px 9px;border-radius:999px;background:#292c35;color:#c1c0cb;font-size:11px;font-weight:800;white-space:nowrap}}.state-pill.connected{{background:#203a2d;color:#a6e7b7}}.state-pill.pending{{background:#3c3523;color:#f1d995}}a,button{{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:10px 0 0;padding:13px 16px;border:1px solid transparent;border-radius:12px;background:#c8bfff;color:#211d31;font:750 14px Sora,system-ui,sans-serif;text-decoration:none;cursor:pointer}}a:focus-visible,button:focus-visible,input:focus-visible{{outline:3px solid #9f91ff;outline-offset:3px}}button:disabled{{background:#292c35;color:#777986;cursor:not-allowed}}.key-panel{{margin-top:18px;padding:20px;border:1px solid #454957;border-radius:16px;background:#11141b}}.key-panel h2{{margin:0}}label{{display:block;margin:12px 0 7px;color:#f1f0f7;font-weight:700}}input{{width:100%;padding:14px;border:1px solid #454957;border-radius:12px;background:#0b0e14;color:#f1f0f7;font-size:1rem}}.secondary{{border-color:#454957;background:#20232d;color:#e5e1f3}}small,.footnote{{display:block;margin-top:12px;color:#a5a5b2;line-height:1.5;font-size:12px}}@media(max-width:520px){{body{{padding:12px}}main{{padding:21px 17px;border-radius:19px}}}}</style></head><body><main>
+<div class="brand"><span class="brand-icon" aria-hidden="true">✦</span><span>FEYORA HELPER</span></div>
+<style>
+@keyframes helper-enter {{ from {{ opacity: 0; transform: translateY(10px) scale(.99); }} to {{ opacity: 1; transform: translateY(0) scale(1); }} }}
+@keyframes helper-card-enter {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: translateY(0); }} }}
+main {{ animation: helper-enter .28s cubic-bezier(.2,.8,.2,1) both; }}
+.store {{ animation: helper-card-enter .3s cubic-bezier(.2,.8,.2,1) both; transition: transform .18s ease, border-color .18s ease, background .18s ease; }}
+.store:nth-child(2) {{ animation-delay: 50ms; }} .store:nth-child(3) {{ animation-delay: 100ms; }}
+.store:hover {{ transform: translateY(-2px); border-color: #625d78; }}
+a,button {{ transition: transform .16s ease, filter .16s ease, box-shadow .16s ease; }}
+a:hover,button:not(:disabled):hover {{ transform: translateY(-1px); filter: brightness(1.07); box-shadow: 0 7px 20px #0004; }}
+a:active,button:not(:disabled):active {{ transform: scale(.985); }}
+.notice {{ animation: helper-card-enter .24s ease-out both; }}
+@media (prefers-reduced-motion: reduce) {{ *,*::before,*::after {{ animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }} }}
+</style>
+<h1>{tr("Accedi ai tuoi store con FEYORA Helper", "Sign in to your stores with FEYORA Helper")}</h1>
+<p>{tr("Scegli uno store e controlla qui quali account sono già collegati. Per Steam, l’accesso avviene direttamente sul sito ufficiale: FEYORA non riceve la password né i codici Steam Guard.", "Choose a store and check which accounts are connected. Steam sign-in happens on its official website: FEYORA never receives your password or Steam Guard codes.")}</p>
+<p class="notice {notice_class}" role="status">{notice}</p>
+<section class="stores" aria-label="{tr('Account store', 'Store accounts')}">
+<article class="store"><div class="store-head"><h2>Steam</h2><span class="state-pill {'connected' if steam_connected else 'pending' if steam_verified else ''}">{steam_state}</span></div><p>{tr("Collega il tuo account Steam e abilita la libreria.", "Connect your Steam account and enable its library.")}</p>{steam_action}</article>
+<article class="store"><div class="store-head"><h2>Epic Games</h2><span class="state-pill {'connected' if epic_connected else ''}">{epic_state}</span></div><p>{epic_status}</p>{epic_action}</article>
+<article class="store"><div class="store-head"><h2>Xbox</h2><span class="state-pill">{tr("Non connesso", "Not connected")}</span></div><p>{xbox_status}</p><button type="button" disabled>{tr("Connetti a Xbox", "Connect to Xbox")}</button></article>
+</section>{key_form}<p class="footnote">{tr("Puoi chiudere questa pagina dopo aver completato la configurazione.", "You can close this page after completing setup.")}</p></main></body></html>"""
+
+
+def _steam_connect_page(token, language="it", message=""):
+    return _feyora_helper_page(token, language, message)
+
+
+def _steam_connect_page_legacy(token, language="it", message=""):
+    english = not str(language).lower().startswith("it")
+    tr = (lambda it, en: en) if english else (lambda it, en: it)
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        return "<!doctype html><meta charset=utf-8><title>FEYORA</title><p>Sessione scaduta. Torna a FEYORA e genera un nuovo QR.</p>"
+    connected = bool(pair.get("steam_id"))
+    success = pair.get("status") == "complete"
+    key_form = ""
+    if connected and not success:
+        key_form = f'''<section><p>{tr('Crea o recupera la tua chiave Web API Steam.', 'Create or retrieve your Steam Web API key.')}</p>
+<form method="post" action="/save-key/{token}" autocomplete="off"><label for="steam-api-key">{tr('Chiave Web API Steam', 'Steam Web API key')}</label>
+<input id="steam-api-key" name="key" type="password" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="32" maxlength="32" pattern="[a-fA-F0-9]{{32}}" placeholder="32 caratteri">
+<button type="submit">{tr('Verifica e collega', 'Verify and connect')}</button></form>
+<small>{tr('Attenzione: la chiave viene inviata tramite HTTP sulla rete Wi-Fi locale. Usalo solo su una rete fidata; puoi revocarla dalla pagina Steam.', 'Warning: the key is sent over HTTP on your local Wi-Fi. Use only on a trusted network; you can revoke it on Steam.')}</small></section>'''
+    body = f"""<!doctype html><html lang="{'en' if english else 'it'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FEYORA · Steam</title>
+<style>*{{box-sizing:border-box}}body{{margin:0;padding:22px;background:#0b0e14;color:#f1f0f7;font:16px/1.5 Manrope,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}}main{{width:min(92vw,520px);padding:clamp(24px,6vw,40px);border:1px solid #343943;border-radius:24px;background:#171a22;box-shadow:0 24px 70px #0009}}.brand{{display:flex;align-items:center;gap:10px;color:#c8bfff;font:700 14px Sora,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase}}.brand-icon{{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#28243b;color:#c8bfff;font-size:20px}}h1{{margin:24px 0 12px;font:700 clamp(1.45rem,5vw,1.8rem)/1.2 Sora,system-ui,sans-serif}}p{{color:#b8b8c5;line-height:1.55}}a,button{{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:12px 0;padding:14px 18px;border:1px solid transparent;border-radius:14px;background:#c8bfff;color:#211d31;font:700 15px Sora,system-ui,sans-serif;text-decoration:none;cursor:pointer}}a:focus-visible,button:focus-visible,input:focus-visible{{outline:3px solid #9f91ff;outline-offset:3px}}section{{margin-top:18px;padding:18px;border:1px solid #343943;border-radius:16px;background:#11141b}}label{{display:block;margin:12px 0 7px;color:#f1f0f7;font-weight:700}}input{{width:100%;padding:14px;border:1px solid #454957;border-radius:12px;background:#0b0e14;color:#f1f0f7;font-size:1rem}}small{{display:block;margin-top:12px;color:#a5a5b2;line-height:1.5}}.ok{{color:#9de2b3}}.error{{color:#ffb4ab}}[hidden]{{display:none!important}}</style><main>
+<div class="brand"><span class="brand-icon">✦</span><span>FEYORA <span aria-hidden="true">·</span> STEAM</span></div>
+<h1>{tr('Collega Steam a FEYORA', 'Connect Steam to FEYORA')}</h1>
+<p>{tr('L’accesso avviene direttamente su Steam. FEYORA non riceve né vede la tua password o i codici Steam Guard.', 'Sign-in happens directly on Steam. FEYORA never receives your password or Steam Guard codes.')}</p>
+<p id="message" class="{'ok' if success else 'error' if message else ''}">{html.escape(message) if message else (tr('Grande! il tuo Steam è connesso!', 'Great! Your Steam is connected!') if success else (tr('Account Steam verificato. Ora crea o recupera la chiave Web API.', 'Steam account verified. Now create or retrieve your Web API key.') if connected else tr('Primo passaggio: accedi con Steam.', 'Step one: sign in with Steam.')))}</p>
+<a href="/login/{token}" {'hidden' if connected or success else ''}>{tr('Accedi con Steam', 'Sign in with Steam')}</a>
+<section {'hidden' if not connected or success else ''}><p>{tr('Apri la pagina ufficiale Steam. Dopo aver creato la chiave, inseriscila nel dialogo FEYORA sul PC: non viene inviata attraverso la rete Wi-Fi.', 'Open Steam’s official page. After creating the key, enter it in FEYORA on the PC; it is not sent over Wi-Fi.')}</p>
+<a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">{tr('Apri la pagina API di Steam', 'Open Steam API page')}</a>
+<small>{tr('I dettagli dei giochi del profilo devono essere pubblici. La chiave resta sul PC.', 'Your profile game details must be public. The key stays on this PC.')}</small></section>
+{key_form}
+<p><small>{tr('Puoi chiudere questa pagina dopo il messaggio di conferma.', 'You can close this page after the confirmation.')}</small></p></main></html>"""
+    if connected and not success:
+        # Hide the legacy explanatory block; the following block contains the phone form.
+        body = body.replace("<section ", "<section hidden ", 1)
+    return body
+
+
+@steam_pair_app.get("/connect/{token}")
+async def steam_pair_home(token: str, request: Request):
+    return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it")))
+
+
+@steam_pair_app.post("/epic/start/{token}")
+async def epic_helper_start(token: str, request: Request):
+    if not _steam_pair_is_current(token):
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta. Genera un nuovo QR da FEYORA.")
+    language = request.headers.get("accept-language", "it")
+    if epic_account.is_connected():
+        message = "Epic è già collegato a FEYORA." if str(language).lower().startswith("it") else "Epic is already connected to FEYORA."
+        return HTMLResponse(_feyora_helper_page(token, language, message))
+    login_url = epic_account.begin_login()
+    return HTMLResponse(_feyora_helper_page(token, language, epic_login_url=login_url))
+
+
+@steam_pair_app.post("/epic/submit/{token}")
+async def epic_helper_submit(token: str, request: Request):
+    if not _steam_pair_is_current(token):
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta. Genera un nuovo QR da FEYORA.")
+    body = await request.body()
+    if not body or len(body) > 8192:
+        raise HTTPException(status_code=400, detail="Codice di ritorno Epic mancante o troppo lungo.")
+    form = urllib.parse.parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    value = (form.get("callback", [""])[0] or "").strip()
+    if not value or len(value) > 4096:
+        raise HTTPException(status_code=400, detail="Codice di ritorno Epic non valido.")
+    language = request.headers.get("accept-language", "it")
+    try:
+        epic_account.finish_login(value)
+        message = "Grande! Epic è collegato a FEYORA." if str(language).lower().startswith("it") else "Great! Epic is connected to FEYORA."
+    except ValueError as exc:
+        message = str(exc)
+    return HTMLResponse(_feyora_helper_page(token, language, message))
+
+
+@steam_pair_app.get("/login/{token}")
+async def steam_pair_login(token: str):
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        raise HTTPException(status_code=404, detail="Sessione scaduta")
+    callback = f"{pair['base_url']}/callback/{token}"
+    params = {
+        "openid.ns": "http://specs.openid.net/auth/2.0", "openid.mode": "checkid_setup",
+        "openid.return_to": callback, "openid.realm": pair["base_url"],
+        "openid.identity": "http://specs.openid.net/auth/2.0/identifier_select",
+        "openid.claimed_id": "http://specs.openid.net/auth/2.0/identifier_select",
+    }
+    return RedirectResponse("https://steamcommunity.com/openid/login?" + urllib.parse.urlencode(params), status_code=303)
+
+
+@steam_pair_app.get("/callback/{token}")
+async def steam_pair_callback(token: str, request: Request):
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        raise HTTPException(status_code=404, detail="Sessione scaduta")
+    params = dict(request.query_params)
+    claimed_id = params.get("openid.claimed_id", "")
+    identity = params.get("openid.identity", "")
+    callback = f"{pair['base_url']}/callback/{token}"
+    match = re.fullmatch(r"https?://steamcommunity\.com/openid/id/(\d{17})", claimed_id)
+    # Steam's documented OP endpoint is /openid/, but its OpenID response has
+    # also used /openid/login. Accept only those two HTTPS endpoints on the
+    # official host; all the other OpenID fields remain strictly checked.
+    op_endpoint = params.get("openid.op_endpoint", "")
+    valid_endpoint = op_endpoint in {
+        "https://steamcommunity.com/openid/",
+        "https://steamcommunity.com/openid/login",
+    }
+    if (params.get("openid.mode") != "id_res"
+            or not valid_endpoint
+            or not match or identity != claimed_id
+            or params.get("openid.return_to") != callback):
+        return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"),
+                                                "Risposta di accesso Steam non valida. Riprova."), status_code=400)
+    nonce = params.get("openid.response_nonce", "")
+    with _steam_setup_lock:
+        if not nonce or len(nonce) > 128 or nonce in pair["nonces"]:
+            return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"),
+                                                    "Questa risposta di accesso è già stata usata."), status_code=400)
+        pair["nonces"].add(nonce)
+    verify = dict(params)
+    verify["openid.mode"] = "check_authentication"
+    try:
+        response = requests.post("https://steamcommunity.com/openid/login", data=verify, timeout=15)
+        response.raise_for_status()
+        valid = re.search(r"(?:^|\n)is_valid:true(?:\r?$|\n)", response.text, re.M) is not None
+    except Exception:
+        valid = False
+    if not valid:
+        return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"),
+                                                "Steam non ha confermato l’accesso. Riprova."), status_code=400)
+    with _steam_setup_lock:
+        pair["steam_id"] = match.group(1)
+        pair["status"] = "steam_connected"
+    return RedirectResponse(f"/connect/{token}", status_code=303)
+
+
+@steam_pair_app.post("/save-key/{token}")
+async def steam_pair_save_key(token: str, request: Request):
+    pair = _steam_pair_is_current(token)
+    if not pair or pair.get("status") != "steam_connected":
+        raise HTTPException(status_code=400, detail="Completa prima l'accesso Steam dal QR.")
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/x-www-form-urlencoded":
+        raise HTTPException(status_code=415, detail="Formato del modulo non valido.")
+    body = await request.body()
+    if len(body) > 2048:
+        raise HTTPException(status_code=413, detail="Modulo troppo grande.")
+    form = urllib.parse.parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+    key = (form.get("key") or [""])[0].strip()
+    try:
+        _steam_setup_apply_key(pair, key)
+    except HTTPException as exc:
+        return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"), exc.detail),
+                            status_code=exc.status_code)
+    return RedirectResponse(f"/connect/{token}", status_code=303)
+
+
+@app.post("/api/steam/setup/start")
+def steam_setup_start():
+    global _steam_setup
+    with _steam_setup_lock:
+        active = _steam_setup
+    if active:
+        _steam_pair_stop(active["token"])
+    ip, network = _steam_lan_address()
+    if not ip:
+        raise HTTPException(status_code=503, detail="Nessun indirizzo IPv4 locale disponibile. Collega il PC alla stessa rete del telefono.")
+    token = secrets.token_urlsafe(32)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("0.0.0.0", 0))
+        sock.listen(8)
+    except OSError as exc:
+        sock.close()
+        raise HTTPException(status_code=503, detail=f"Non posso aprire una porta temporanea sulla rete locale: {exc}")
+    port = sock.getsockname()[1]
+    base_url = f"http://{ip}:{port}"
+    config = uvicorn.Config(steam_pair_app, host="0.0.0.0", port=port, log_config=None,
+                            log_level="warning", access_log=False, http="h11", ws="none", lifespan="off")
+    pair_server = uvicorn.Server(config)
+    saved_settings = _settings_with_defaults(load_data())
+    existing_accounts = {
+        "steam": bool(saved_settings.get("steam_id") and saved_settings.get("steam_web_api_key")),
+        "epic": False,
+        "xbox": False,
+    }
+    pair = {"token": token, "ip": ip, "network": network, "port": port, "base_url": base_url,
+            "expires": time.time() + 600, "status": "waiting", "steam_id": "", "nonces": set(),
+            "existing_accounts": existing_accounts, "key_attempts": 0, "completed_at": 0,
+            "server": pair_server, "socket": sock}
+    with _steam_setup_lock:
+        _steam_setup = pair
+    thread = threading.Thread(target=pair_server.run, kwargs={"sockets": [sock]}, daemon=True)
+    pair["thread"] = thread
+    thread.start()
+    deadline = time.time() + 5
+    while not pair_server.started and thread.is_alive() and time.time() < deadline:
+        time.sleep(0.025)
+    if not pair_server.started:
+        _steam_pair_stop(token)
+        raise HTTPException(status_code=503, detail="Il server QR non è partito. Verifica le autorizzazioni della rete privata di Windows.")
+    qr = segno.make(f"{base_url}/connect/{token}")
+    timer = threading.Timer(600, _steam_pair_stop, args=(token,))
+    timer.daemon = True
+    timer.start()
+    return {"ok": True, "url": f"{base_url}/connect/{token}",
+            "qr_data_uri": qr.png_data_uri(scale=10, border=4, dark="#111827", light="#ffffff"),
+            "expires_in": 600}
+
+
+@app.get("/api/steam/setup/status")
+def steam_setup_status():
+    with _steam_setup_lock:
+        pair = _steam_setup
+        if not pair:
+            return {"status": "stopped"}
+        return {"status": pair["status"], "expires_in": max(0, int(pair["expires"] - time.time()))}
+
+
+@app.post("/api/steam/setup/complete")
+def steam_setup_complete(payload: Dict[str, Any] = Body(...)):
+    with _steam_setup_lock:
+        pair = _steam_setup
+    if not pair:
+        raise HTTPException(status_code=400, detail="Completa prima l'accesso Steam dal QR.")
+    _steam_setup_apply_key(pair, str(payload.get("key") or "").strip())
+    return {"ok": True}
+
+
+def _steam_setup_apply_key(pair, key):
+    with _steam_setup_lock:
+        if (_steam_setup is not pair or pair["status"] != "steam_connected"
+                or time.time() >= pair["expires"]):
+            raise HTTPException(status_code=400, detail="Completa prima l'accesso Steam dal QR.")
+        pair["key_attempts"] += 1
+        attempts = pair["key_attempts"]
+        steam_id = pair["steam_id"]
+    if attempts > 5:
+        _steam_pair_stop(pair["token"])
+        raise HTTPException(status_code=429, detail="Troppi tentativi. Avvia una nuova configurazione Steam.")
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", key):
+        raise HTTPException(status_code=400, detail="La chiave deve contenere 32 caratteri esadecimali.")
+    try:
+        games = _request_steam_owned_games(key, steam_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Verifica non riuscita. Controlla chiave e privacy dei giochi Steam.")
+    data = load_data()
+    settings = data.setdefault("settings", {})
+    settings["steam_id"] = steam_id
+    settings["steam_web_api_key"] = key
+    with _steam_setup_lock:
+        if (_steam_setup is not pair or pair["status"] != "steam_connected"
+                or time.time() >= pair["expires"]):
+            raise HTTPException(status_code=400, detail="La sessione QR è scaduta. Riprova da FEYORA.")
+        save_data(data)
+        _steam_library_cache.update(at=time.time(), steam_id=steam_id, games=games)
+        pair["status"] = "complete"
+        pair["completed_at"] = time.time()
+
+
+@app.post("/api/steam/setup/stop")
+def steam_setup_stop():
+    _steam_pair_stop()
+    return {"ok": True}
+
+@app.get("/api/steam/library")
+def steam_library():
+    games = _steam_owned_games()
+    installed = {str(g.get("appid")) for g in scanner.scan_steam_games()}
+    result = [{"appid": str(g.get("appid", "")), "name": g.get("name") or f"Steam app {g.get('appid')}",
+               "playtime_forever": int(g.get("playtime_forever", 0) or 0)}
+              for g in games if str(g.get("appid", "")).isdigit() and str(g.get("appid")) not in installed]
+    result.sort(key=lambda g: g["name"].casefold())
+    return {"games": result, "total": len(result), "owned_total": len(games)}
+
+@app.post("/api/steam/library/key")
+def steam_library_set_key(payload: Dict[str, Any] = Body(...)):
+    key = str(payload.get("key") or "").strip()
+    data = load_data()
+    st = data.setdefault("settings", {})
+    steam_id = str(payload.get("steam_id") or st.get("steam_id") or "").strip()
+    if steam_id and not re.fullmatch(r"\d{17}", steam_id):
+        return {"ok": False, "error": "SteamID non valido: inserisci l'ID numerico a 64 bit."}
+    if steam_id:
+        st["steam_id"] = steam_id
+        save_data(data)
+    if not key:
+        st["steam_web_api_key"] = ""
+        _steam_library_cache.update(at=0, steam_id="", games=[])
+        save_data(data)
+        return {"ok": True, "enabled": False}
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", key):
+        return {"ok": False, "error": "La chiave Web API Steam deve contenere 32 caratteri esadecimali."}
+    if not steam_id:
+        return {"ok": False, "error": "Inserisci prima il tuo SteamID a 64 bit e salva il campo."}
+    previous = st.get("steam_web_api_key", "")
+    st["steam_web_api_key"] = key
+    save_data(data)
+    try:
+        _steam_owned_games(force=True)
+    except HTTPException as exc:
+        st["steam_web_api_key"] = previous
+        save_data(data)
+        return {"ok": False, "error": str(exc.detail)}
+    return {"ok": True, "enabled": True}
+
+@app.post("/api/steam/install")
+def steam_library_install(payload: Dict[str, Any] = Body(...)):
+    appid = str(payload.get("appid", ""))
+    if not appid.isdigit():
+        raise HTTPException(status_code=400, detail="AppID Steam non valido.")
+    owned = _steam_owned_games()
+    if not any(str(g.get("appid")) == appid for g in owned):
+        raise HTTPException(status_code=403, detail="Il gioco non risulta posseduto da questo account Steam.")
+    if not scanner._detect_steam_exe():
+        raise HTTPException(status_code=400, detail="Steam non risulta installato su questo PC.")
+    try:
+        _open_uri(f"steam://install/{appid}")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Impossibile aprire l'installazione Steam: {exc}")
+    return {"ok": True}
+
+
+@app.get("/api/epic/library/status")
+def epic_library_status():
+    state = epic_account.login_status()
+    state["connected"] = epic_account.is_connected()
+    return state
+
+
+@app.get("/api/epic/library")
+def epic_library():
+    try:
+        games = epic_account.get_owned_games()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="Epic non ha restituito la libreria. Riprova tra poco.")
+    installed = {str(game.get("id", "")).removeprefix("epic_") for game in scanner.scan_epic_games()}
+    uninstalled = [game for game in games if str(game.get("appid")) not in installed]
+    return {"games": uninstalled, "total": len(uninstalled), "owned_total": len(games)}
+
+
+@app.post("/api/epic/install")
+def epic_library_install(payload: Dict[str, Any] = Body(...)):
+    app_name = str(payload.get("appid") or "")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,160}", app_name):
+        raise HTTPException(status_code=400, detail="ID gioco Epic non valido.")
+    try:
+        games = epic_account.get_owned_games()
+    except Exception:
+        raise HTTPException(status_code=502, detail="Non riesco a verificare la libreria Epic. Riprova.")
+    game = next((item for item in games if item.get("appid") == app_name), None)
+    if not game:
+        raise HTTPException(status_code=403, detail="Il gioco non risulta nella libreria Epic collegata.")
+    if not scanner._detect_epic_exe():
+        raise HTTPException(status_code=400, detail="Epic Games Launcher non risulta installato su questo PC.")
+    namespace = str(game.get("namespace") or "").strip()
+    catalog_item_id = str(game.get("catalog_item_id") or "").strip()
+    if not namespace or not catalog_item_id:
+        raise HTTPException(status_code=502, detail="Epic non ha restituito gli identificativi necessari per installare questo gioco.")
+    # Epic's documented URI expects namespace:sandbox + catalog item + artifact ID,
+    # with the separators URL-encoded. appName is the artifact ID from its library API.
+    product_id = urllib.parse.quote(f"{namespace}:{catalog_item_id}:{app_name}", safe="")
+    try:
+        _open_uri(f"com.epicgames.launcher://apps/{product_id}?action=installer")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Impossibile aprire Epic Games Launcher: {exc}")
+    return {"ok": True}
+
+
+@app.post("/api/epic/library/disconnect")
+def epic_library_disconnect():
+    epic_account.disconnect()
+    return {"ok": True}
 
 @app.post("/api/favorite")
 def toggle_favorite(payload: Dict[str, Any] = Body(...)):
@@ -1043,7 +1651,7 @@ def reset_settings():
     data = load_data()
     old = data.get("settings") or {}
     fresh = json.loads(json.dumps(DEFAULT_DATA["settings"]))
-    for k in ("sgdb_key", "itad_key", "nick"):      # chiavi e nome profilo si conservano
+    for k in ("sgdb_key", "itad_key", "steam_web_api_key", "steam_id", "nick"):      # chiavi e nome profilo si conservano
         if old.get(k):
             fresh[k] = old[k]
     data["settings"] = fresh
@@ -1051,6 +1659,8 @@ def reset_settings():
     out = _settings_with_defaults(data)
     out["sgdb_enabled"] = bool(out.pop("sgdb_key", ""))
     out["itad_enabled"] = bool(out.pop("itad_key", ""))
+    out["steam_library_enabled"] = bool(out.pop("steam_web_api_key", "") and out.get("steam_id"))
+    out["epic_library_enabled"] = epic_account.is_connected()
     return {"ok": True, "settings": out}
 
 @app.post("/api/quit")

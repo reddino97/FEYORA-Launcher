@@ -335,6 +335,13 @@
           </button>
         </div>
 
+        <div id="store-virtual-keyboard" class="store-virtual-keyboard hidden" aria-label="Tastiera virtuale">
+          <div class="vk-row" data-vk-row="0"></div>
+          <div class="vk-row" data-vk-row="1"></div>
+          <div class="vk-row" data-vk-row="2"></div>
+          <div class="vk-row vk-row-actions" data-vk-row="3"></div>
+        </div>
+
         <div class="flex items-center justify-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
           <span id="store-fav-hint-key" class="px-space-xs py-0.5 rounded bg-surface-container-high text-primary font-bold">L3</span>
           <span id="store-fav-hint">Premi L3 per aggiungere ai preferiti</span>
@@ -441,15 +448,16 @@
       <!-- Options Column (Right) -->
       <div class="cover-options-col flex-1 flex flex-col gap-4 min-w-0">
         <div>
-          <span class="font-label-md text-xs text-primary-fixed uppercase tracking-wider font-bold" id="cp-status" data-i18n="cover.current">COPERTINA ATTUALE</span>
+          <span class="font-label-md text-xs text-primary-fixed uppercase tracking-wider font-bold" id="cp-status" role="status" aria-live="polite" data-i18n="cover.current">COPERTINA ATTUALE</span>
           <div id="cp-title-box" class="marquee-box w-full overflow-hidden mt-1">
             <h2 id="cp-title" class="marquee-content font-headline-md text-xl lg:text-2xl font-bold text-on-surface" data-i18n="cover.title">Personalizza Copertina</h2>
           </div>
           <p class="font-body-sm text-on-surface-variant mt-1" data-i18n="cover.help">Scegli tra le grafiche suggerite, inserisci un link web o carica un file dal PC.</p>
           <div class="flex items-center gap-2 p-1 rounded-xl bg-surface-container-high/70" role="tablist" aria-label="Tipo immagine">
-            <button id="cp-mode-cover" type="button" class="cp-mode-btn active flex-1 px-3 py-2 rounded-lg font-label-md font-bold cursor-pointer">Copertine</button>
-            <button id="cp-mode-background" type="button" class="cp-mode-btn flex-1 px-3 py-2 rounded-lg font-label-md font-bold cursor-pointer">Sfondi</button>
+            <button id="cp-mode-cover" type="button" role="tab" aria-selected="true" class="cp-mode-btn active flex-1 px-3 py-2 rounded-lg font-label-md font-bold cursor-pointer">Copertina</button>
+            <button id="cp-mode-background" type="button" role="tab" aria-selected="false" class="cp-mode-btn flex-1 px-3 py-2 rounded-lg font-label-md font-bold cursor-pointer">Sfondo</button>
           </div>
+          <p id="cp-mode-help" class="font-body-sm text-on-surface-variant mt-2">Scegli una copertina: la miniatura accanto mostra il ritaglio usato nella libreria. La scelta si salva subito.</p>
         </div>
 
         <!-- Quick Actions Row -->
@@ -470,7 +478,7 @@
         <!-- Suggestions Grid -->
         <div class="flex flex-col gap-2">
           <span class="font-label-md text-xs text-primary-fixed font-bold uppercase tracking-wider" id="cp-suggested-label" data-i18n="cover.suggested">Copertine Suggerite & Ufficiali</span>
-          <div id="cp-suggestions" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto p-1" role="listbox">
+          <div id="cp-suggestions" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto p-1" role="group" aria-label="Immagini disponibili" aria-busy="false">
             <!-- Populated dynamically via JS -->
           </div>
         </div>
@@ -577,6 +585,51 @@
   </div>
 
 
+  <!-- ==================== FULL-SCREEN STEAM LIBRARY ==================== -->
+  <section id="owned-page" class="owned-page" aria-labelledby="owned-heading" aria-hidden="true">
+    <div class="owned-page-shell">
+      <header class="owned-page-header">
+        <div class="owned-page-title">
+          <span class="material-symbols-outlined" aria-hidden="true">sports_esports</span>
+          <div>
+            <h1 id="owned-heading" data-i18n="owned.title">Libreria</h1>
+            <p id="owned-status" data-i18n="owned.loading">Caricamento...</p>
+          </div>
+        </div>
+        <div class="owned-page-actions">
+          <button id="owned-connect-accounts" type="button" class="sf owned-account-action">
+            <span class="material-symbols-outlined" aria-hidden="true">account_circle</span>
+            <span data-i18n="owned.connect_accounts">Collega i tuoi account</span>
+          </button>
+          <button id="owned-close" type="button" class="sf owned-page-back" aria-label="Torna alla home">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span data-i18n="owned.back_home">Torna alla home [B]</span>
+          </button>
+        </div>
+      </header>
+      <div id="owned-grid" class="owned-grid" aria-label="Giochi da installare"></div>
+      <footer class="owned-page-hint" aria-hidden="true"><span data-i18n="owned.nav_hint">A: installa · B: torna alla home</span></footer>
+    </div>
+  </section>
+
+  <!-- ==================== MODAL: STEAM QR SETUP ==================== -->
+  <div id="m-steam-setup" class="modal-overlay steam-qr-overlay" role="dialog" aria-modal="true" aria-label="FEYORA Helper">
+    <div class="steam-qr-dialog">
+      <div class="steam-qr-brand"><span class="material-symbols-outlined">hub</span><span>FEYORA Helper</span></div>
+      <h2 data-i18n="steamqr.title">Accedi con Steam</h2>
+      <p id="steam-setup-status" class="steam-qr-status font-body-md text-on-surface-variant mt-3" data-i18n="owned.setup_starting">Preparazione accesso sicuro…</p>
+      <div class="steam-qr-frame"><img id="steam-setup-qr" alt="QR per aprire la pagina locale FEYORA"></div>
+      <p class="steam-qr-instructions" data-i18n="steamqr.instructions">Scansiona il codice con il telefono. I due dispositivi devono essere sulla stessa rete Wi-Fi.</p>
+      <a id="steam-setup-link" class="steam-qr-link" target="_blank" rel="noopener noreferrer"></a>
+      <div id="steam-setup-keybox" class="hidden w-full mt-4">
+        <label for="steam-setup-key" class="font-body-sm text-on-surface" data-i18n="owned.api_key">Chiave Web API Steam</label>
+        <input id="steam-setup-key" type="password" maxlength="32" autocomplete="off" spellcheck="false" class="w-full mt-2 px-4 py-3 rounded-xl bg-surface-container-high text-on-surface" placeholder="32 caratteri">
+        <button id="steam-setup-submit" class="sf px-6 py-3 mt-3 rounded-full bg-primary text-on-primary font-label-md font-bold" data-i18n="owned.verify_key">Verifica e collega</button>
+      </div>
+      <button id="steam-setup-close" class="sf steam-qr-close" data-i18n="cover.close">Chiudi [B]</button>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: LAUNCHING OVERLAY ==================== -->
   <div id="launch" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Avvio del gioco">
     <div id="launch-bg" aria-hidden="true"></div>
@@ -589,9 +642,6 @@
       </div>
       <p id="lstatus" class="font-body-md text-on-surface-variant" data-i18n="launch.check">Controllo libreria…</p>
       <div class="flex items-center gap-3 mt-2">
-        <button id="ldone" class="hidden px-8 py-2.5 rounded-full bg-primary-container text-on-primary-container font-headline-sm font-bold cursor-pointer" data-i18n="launch.back">
-          Torna al Launcher [A]
-        </button>
         <button id="lcancel" class="px-6 py-2.5 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer" data-i18n="launch.cancel">
           Annulla [B]
         </button>

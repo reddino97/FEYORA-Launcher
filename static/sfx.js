@@ -37,8 +37,9 @@ class SoundFX {
   playLaunch() { this._play('start', 0.8); }
 
   unlockMusic() {
+    if (this._unlocked) return;
     this._unlocked = true;
-    if (this.musicTarget > 0) this._setMusicPlaying(true);
+    this.setMusicScene(this.currentScene);
   }
 
   _setMusicPlaying(playing) {

@@ -18,11 +18,16 @@ const CATS = [
 let allGames = [];
 let currentCat = 'all';
 let selectedIndex = 0;
-let modalOpen = null;          // null | 'cover' | 'details' | 'settings' | 'launch'
+let modalOpen = null;          // null | 'cover' | 'details' | 'settings' | 'launch' | 'owned' | 'steam-setup'
 let focusEl = null;            // Element with current controller focus
 let prevFocus = null;          // Focus restoration element upon modal close
 let toastTimer = null;
 let launchTimers = [];
+let launchAccepted = false;
+let launchReturnTimer = null;
+let steamSetupPollTimer = null;
+let steamSetupSuccessTimer = null;
+let modalCloseTimer = null;
 let idleTimer = null;
 let idle = false;
 let totalHours = 0;
@@ -105,6 +110,12 @@ function setBackdrop(url, opts = {}) {
   if (!url) {
     layerA.classList.remove('active');
     layerB.classList.remove('active');
+    setTimeout(() => {
+      if (token === backdropToken) {
+        layerA.style.backgroundImage = 'none';
+        layerB.style.backgroundImage = 'none';
+      }
+    }, 700);
     return;
   }
 
@@ -119,6 +130,12 @@ function setBackdrop(url, opts = {}) {
     targetLayer.classList.add('active');
     oldLayer.classList.remove('active');
     activeBackdropLayer = activeBackdropLayer === 'a' ? 'b' : 'a';
+    // Rilascia il backdrop precedente dopo il crossfade per ridurre le immagini decodificate trattenute.
+    setTimeout(() => {
+      if (token === backdropToken && !oldLayer.classList.contains('active')) {
+        oldLayer.style.backgroundImage = 'none';
+      }
+    }, 700);
   };
   img.onerror = () => {
     if (token !== backdropToken) return;
@@ -159,7 +176,97 @@ function openOnScreenKeyboard() {
 function focusTextInput(input) {
   if (!input) return;
   input.focus();
+  if (input.id === 'store-q') {
+    showStoreKeyboard(true);
+    return;
+  }
   openOnScreenKeyboard();
+}
+
+let storeKeyboardOpen = false;
+function showStoreKeyboard(open) {
+  const keyboard = $('store-virtual-keyboard');
+  if (!keyboard) return;
+  storeKeyboardOpen = !!open;
+  keyboard.classList.toggle('hidden', !storeKeyboardOpen);
+  if (storeKeyboardOpen) {
+    const first = keyboard.querySelector('.vk-key');
+    if (first) setFocus(first);
+  } else if (focusEl && focusEl.closest('#store-virtual-keyboard')) {
+    setFocus($('store-q'));
+  }
+}
+
+function initStoreKeyboard() {
+  const keyboard = $('store-virtual-keyboard');
+  if (!keyboard) return;
+  const rows = [
+    ['q','w','e','r','t','y','u','i','o','p'],
+    ['a','s','d','f','g','h','j','k','l'],
+    ['z','x','c','v','b','n','m'],
+  ];
+  rows.forEach((values, rowIndex) => {
+    const row = keyboard.querySelector(`[data-vk-row="${rowIndex}"]`);
+    values.forEach((value, colIndex) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'vk-key';
+      button.dataset.row = String(rowIndex);
+      button.dataset.col = String(colIndex);
+      button.dataset.value = value;
+      button.textContent = value;
+      button.onclick = () => insertStoreKey(button.dataset.value);
+      row.appendChild(button);
+    });
+  });
+  const backspace = document.createElement('button');
+  backspace.type = 'button';
+  backspace.className = 'vk-key';
+  backspace.dataset.row = '2';
+  backspace.dataset.col = '7';
+  backspace.dataset.action = 'backspace';
+  backspace.textContent = '⌫';
+  backspace.setAttribute('aria-label', 'Cancella carattere');
+  backspace.onclick = () => insertStoreKey('', 'backspace');
+  keyboard.querySelector('[data-vk-row="2"]').appendChild(backspace);
+
+  const actions = keyboard.querySelector('[data-vk-row="3"]');
+  [['123','toggle'], ['Spazio','space'], ['Pulisci','clear'], ['Cerca','search'], ['Chiudi','close']].forEach(([label, action], colIndex) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'vk-key';
+    button.dataset.row = '3';
+    button.dataset.col = String(colIndex);
+    button.dataset.action = action;
+    button.textContent = label;
+    button.onclick = () => {
+      if (action === 'toggle') {
+        const numeric = keyboard.classList.toggle('vk-numbers');
+        button.textContent = numeric ? 'ABC' : '123';
+        const values = numeric
+          ? ['1','2','3','4','5','6','7','8','9','0','-','_','=','+','(',')','[',']','{','}','!','?','.',',',';',':','/']
+          : ['q','w','e','r','t','y','u','i','o','p','a','s','d','f','g','h','j','k','l','z','x','c','v','b','n','m'];
+        keyboard.querySelectorAll('.vk-key[data-value]').forEach((key, i) => {
+          if (values[i]) { key.dataset.value = values[i]; key.textContent = values[i]; }
+        });
+      } else if (action === 'search') {
+        showStoreKeyboard(false);
+        loadStore();
+      } else if (action === 'close') showStoreKeyboard(false);
+      else insertStoreKey('', action);
+    };
+    actions.appendChild(button);
+  });
+}
+
+function insertStoreKey(value, action = '') {
+  const input = $('store-q');
+  if (action === 'clear') input.value = '';
+  else if (action === 'space') input.value += ' ';
+  else if (action === 'backspace') input.value = input.value.slice(0, -1);
+  else input.value += value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
 }
 
 function showToast(msg, icon = 'info') {
@@ -185,13 +292,19 @@ function setArt(el, g, url, position = null) {
     h.style.cssText = 'position:absolute;inset:0';
     el.insertBefore(h, el.firstChild);
   }
+  const loadToken = (h._loadToken || 0) + 1;
+  h._loadToken = loadToken;
   h.innerHTML = '';
   if (!url) { h.innerHTML = procArt(g); return; }
   const img = new Image();
   img.alt = '';
+  img.decoding = 'async';
+  img.loading = el.closest('.game-card') ? 'lazy' : 'eager';
   const pos = position || g.cover_position || { x: 50, y: 25 };
   img.style.objectPosition = `${Number(pos.x ?? 50)}% ${Number(pos.y ?? 25)}%`;
-  img.onerror = () => { h.innerHTML = procArt(g); };
+  img.onerror = () => {
+    if (h._loadToken === loadToken) h.innerHTML = procArt(g);
+  };
   img.src = url;
   h.appendChild(img);
 }
@@ -199,6 +312,7 @@ function setArt(el, g, url, position = null) {
 // ---------------------------------------------------------------- Filters & Carousel
 const srcName = (g) => (g.source === 'Custom' ? t('hero.app') : g.source);
 const hasAddTile = () => currentCat === 'all' || currentCat === 'custom';
+const hasLibraryTile = () => currentCat === 'all';
 
 // Ordine: ultimo aperto per primo (mai alfabetico). A parita': aggiunti/installati piu' di recente, poi ordine di scansione.
 function sortGames(list) {
@@ -265,7 +379,10 @@ function setCategory(id) {
     setFocus(document.querySelector('#cats-nav .tab[data-cat="store"]'));   // "giù" per entrare nella pagina
     return;
   }
-  if (wasStore) showStorePage(false);
+  if (wasStore) {
+    showStoreKeyboard(false);
+    showStorePage(false);
+  }
   renderCarousel();
   focusCard();
 }
@@ -282,14 +399,14 @@ function renderCarousel() {
   if (!rail) return;
   rail.innerHTML = '';
 
-  const isEmpty = games.length === 0;
+  const isEmpty = games.length === 0 && !hasAddTile() && !hasLibraryTile();
   $('carousel-empty').classList.toggle('hidden', !isEmpty);
   $('carousel-count-badge').textContent = t(games.length === 1 ? 'lib.count_one' : 'lib.count_many', { n: games.length });
   $('sort-label').textContent = t('sort.' + (settings.sort || 'recent'));
   $('header-games-count').textContent = `${allGames.length}`;
   $('lib-count-pill').textContent = `${allGames.length} ${t('lib.games')}`.toUpperCase();
 
-  const lastIdx = games.length - (hasAddTile() ? 0 : 1);
+  const lastIdx = games.length - (hasAddTile() ? 0 : 1) + (hasLibraryTile() ? 1 : 0);
   if (selectedIndex > lastIdx) selectedIndex = Math.max(0, lastIdx);
 
   games.forEach((g, idx) => {
@@ -318,19 +435,22 @@ function renderCarousel() {
   });
 
   if (hasAddTile()) rail.appendChild(buildAddTile());
+  if (hasLibraryTile()) rail.appendChild(buildLibraryTile());
 
   selectGame(selectedIndex, false);
 }
 
 function selectGame(idx, announce = true) {
   const games = getFilteredGames();
-  const maxIdx = games.length - (hasAddTile() ? 0 : 1);
+  const maxIdx = games.length - (hasAddTile() ? 0 : 1) + (hasLibraryTile() ? 1 : 0);
   if (maxIdx < 0) {
     updateHero(null);
     return;
   }
   selectedIndex = Math.max(0, Math.min(maxIdx, idx));
-  const g = games[selectedIndex] || null;   // null = tile "+" (aggiungi)
+  const isAdd = hasAddTile() && selectedIndex === games.length;
+  const isLibrary = hasLibraryTile() && selectedIndex === games.length + (hasAddTile() ? 1 : 0);
+  const g = games[selectedIndex] || null;
 
   const cards = document.querySelectorAll('.game-card');
   cards.forEach((el, i) => {
@@ -356,22 +476,22 @@ function selectGame(idx, announce = true) {
     rumble('rumbleSoft');
   }
 
-  updateHero(g, !g);
+  updateHero(g, isAdd, isLibrary);
 }
 
-function updateHero(g, addMode = false) {
+function updateHero(g, addMode = false, libraryMode = false) {
   const none = !g;
 
   // Horizontal scrolling marquee for Hero Title and Subtitle
   const titleBox = $('hero-title-box');
-  const titleText = addMode ? t('hero.add_title').toUpperCase() : (none ? t('hero.none').toUpperCase() : g.name);
+  const titleText = libraryMode ? t('owned.title').toUpperCase() : (addMode ? t('hero.add_title').toUpperCase() : (none ? t('hero.none').toUpperCase() : g.name));
   setMarqueeText(titleBox, titleText, true);
 
   const subBox = $('hero-subtitle-box');
-  const subText = addMode ? t('hero.add_sub').toUpperCase() : (none ? t('hero.none_sub').toUpperCase() : `${srcName(g)}${g.is_fav ? ' · ' + t('hero.favorite').toUpperCase() : ''}`);
+  const subText = libraryMode ? t('owned.tile_desc').toUpperCase() : (addMode ? t('hero.add_sub').toUpperCase() : (none ? t('hero.none_sub').toUpperCase() : `${srcName(g)}${g.is_fav ? ' · ' + t('hero.favorite').toUpperCase() : ''}`));
   setMarqueeText(subBox, subText, true);
 
-  $('hero-category-label').textContent = (addMode ? t('hero.add') : (none ? t('hero.empty') : (g.is_fav ? t('hero.favorite') : t('hero.installed')))).toUpperCase();
+  $('hero-category-label').textContent = (libraryMode ? t('owned.steam') : (addMode ? t('hero.add') : (none ? t('hero.empty') : (g.is_fav ? t('hero.favorite') : t('hero.installed'))))).toUpperCase();
   $('hero-status-text').textContent = (addMode ? t('hero.new') : (none ? t('hero.na') : t('hero.ready'))).toUpperCase();
   $('hero-platform-text').textContent = addMode ? t('hero.app').toUpperCase() : (none ? '--' : srcName(g).toUpperCase());
   $('hero-custom-art-badge').classList.toggle('hidden', none || !g.is_custom_cover);
@@ -393,7 +513,7 @@ function updateHero(g, addMode = false) {
   // Mantieni il riepilogo nel flusso anche sul tile "+": evita che la barra
   // della libreria salga quando il riepilogo non è disponibile.
   $('hero-stats').classList.toggle('is-add-placeholder', addMode);
-  $('btn-play-label').textContent = addMode ? t('btn.add_app').toUpperCase() : (g && g.launcher_missing ? 'DOWNLOAD' : t('btn.play').toUpperCase());
+  $('btn-play-label').textContent = libraryMode ? t('owned.open').toUpperCase() : (addMode ? t('btn.add_app').toUpperCase() : (g && g.launcher_missing ? 'DOWNLOAD' : t('btn.play').toUpperCase()));
   applyBackdrop(g);
   const glow = $('ambient-glow');
   if (glow) glow.style.backgroundColor = (g && g.palette && g.palette[2]) ? `${g.palette[2]}38` : '';
@@ -440,7 +560,7 @@ async function rescanLibrary() {
 
 // ---------------------------------------------------------------- Modals
 const MODALS = {
-  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch'
+  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup'
 };
 
 function syncMusicScene() {
@@ -468,21 +588,63 @@ function markActivity() {
 }
 
 function openModal(name) {
+  clearTimeout(modalCloseTimer);
+  modalCloseTimer = null;
+  if (modalOpen) $(MODALS[modalOpen])?.classList.remove('closing');
   if (name === 'settings') renderSettings();
   prevFocus = focusEl;
   modalOpen = name;
   syncMusicScene();
   $(MODALS[name]).classList.add('on');
+  if (name === 'owned') $('owned-page').setAttribute('aria-hidden', 'false');
   const focusables = modalFocusables();
   setFocus(focusables[0] || null);
 }
 
-function closeModal() {
+function closeModal(afterAnimation = false) {
   if (!modalOpen) return;
-  $(MODALS[modalOpen]).classList.remove('on');
+  if (modalOpen === 'owned' && !afterAnimation) {
+    if (modalCloseTimer) return;
+    const page = $(MODALS[modalOpen]);
+    page.classList.add('closing');
+    modalCloseTimer = setTimeout(() => {
+      modalCloseTimer = null;
+      closeModal(true);
+    }, 220);
+    return;
+  }
+  if (modalOpen === 'steam-setup' && !afterAnimation) {
+    if (modalCloseTimer) return;
+    const overlay = $(MODALS[modalOpen]);
+    overlay.classList.add('closing');
+    modalCloseTimer = setTimeout(() => {
+      modalCloseTimer = null;
+      closeModal(true);
+    }, 260);
+    return;
+  }
+  clearTimeout(modalCloseTimer);
+  modalCloseTimer = null;
+  if (modalOpen === 'steam-setup') {
+    clearTimeout(steamSetupSuccessTimer);
+    steamSetupSuccessTimer = null;
+    clearTimeout(steamSetupPollTimer);
+    steamSetupPollTimer = null;
+    post('/api/steam/setup/stop', {}).catch(() => {});
+  }
+  if (modalOpen === 'cover') {
+    coverRequestToken++;
+    coverArtworkData = null;
+  }
+  $(MODALS[modalOpen]).classList.remove('on', 'closing');
+  if (modalOpen === 'owned') $('owned-page').setAttribute('aria-hidden', 'true');
   if (modalOpen === 'launch') {
     launchTimers.forEach(clearTimeout);
     launchTimers = [];
+    if (launchReturnTimer) {
+      clearTimeout(launchReturnTimer);
+      launchReturnTimer = null;
+    }
   }
   const closed = modalOpen;
   modalOpen = null;
@@ -497,16 +659,29 @@ function closeModal() {
   }
 }
 
-function returnToHome() {
+function returnToHome(foreground = true) {
   if (modalOpen) closeModal();
   if (currentCat !== 'all') setCategory('all');
   else focusCard();
-  if (window.SFX) SFX.setForeground(true);
+  if (window.SFX) SFX.setForeground(foreground);
   syncMusicScene();
+}
+
+function closeLaunchAfterFocusLoss() {
+  if (!launchAccepted || modalOpen !== 'launch' || launchReturnTimer) return;
+  launchReturnTimer = setTimeout(() => {
+    launchReturnTimer = null;
+    if (launchAccepted && modalOpen === 'launch') {
+      launchAccepted = false;
+      returnToHome(false);
+    }
+  }, 30000);
 }
 
 function modalFocusables() {
   if (!modalOpen) return [];
+  if (modalOpen === 'steam-setup') return [$('steam-setup-key'), $('steam-setup-submit'), $('steam-setup-close')].filter((e) => e && e.offsetParent !== null);
+  if (modalOpen === 'owned') return [$('owned-connect-accounts'), $('owned-close'), ...Array.from(document.querySelectorAll('#owned-grid .owned-game'))].filter((e) => e && e.offsetParent !== null);
   if (modalOpen === 'settings') {
     const cats = Array.from($('set-cats').children);
     const act = cats.find((b) => b.classList.contains('active')) || cats[0];
@@ -517,6 +692,7 @@ function modalFocusables() {
       $('md-play'), $('md-cover-btn'), $('md-remove'), $('md-close'), $('md-close-top')
     ].filter((e) => e && e.offsetParent !== null);
   }
+
   if (modalOpen === 'cover') {
     return [
       $('cp-mode-cover'), $('cp-mode-background'),
@@ -527,9 +703,8 @@ function modalFocusables() {
     ].filter((e) => e && e.offsetParent !== null);
   }
   if (modalOpen === 'launch') {
-    const d = $('ldone');
     const c = $('lcancel');
-    return [d.classList.contains('hidden') ? null : d, c.classList.contains('hidden') ? null : c].filter(Boolean);
+    return [c.classList.contains('hidden') ? null : c].filter(Boolean);
   }
   return [];
 }
@@ -554,6 +729,8 @@ function openDetails() {
 let coverMode = 'cover';
 let coverPosition = { x: 50, y: 25 };
 let coverPositionTimer = null;
+let coverArtworkData = null;
+let coverRequestToken = 0;
 
 function renderCoverPosition() {
   const g = curGame();
@@ -596,11 +773,17 @@ function setCoverMode(mode, suggestions = null) {
   const bg = coverMode === 'background';
   $('cp-mode-cover').classList.toggle('active', !bg);
   $('cp-mode-background').classList.toggle('active', bg);
+  $('cp-mode-cover').setAttribute('aria-selected', String(!bg));
+  $('cp-mode-background').setAttribute('aria-selected', String(bg));
   $('cp-box').classList.toggle('background-mode', bg);
   $('cp-position-controls').classList.toggle('hidden', bg);
   $('cp-tile-preview-wrap').classList.toggle('hidden', bg);
   $('cp-format').textContent = bg ? 'Sfondo selezionato' : 'Copertina selezionata';
   $('cp-suggested-label').textContent = bg ? 'Sfondi suggeriti e ufficiali' : 'Copertine suggerite e ufficiali';
+  $('cp-mode-help').textContent = bg
+    ? 'Scegli un’immagine panoramica per lo sfondo del gioco. La scelta si salva subito.'
+    : 'Scegli una copertina: la miniatura accanto mostra il ritaglio usato nella libreria. La scelta si salva subito.';
+  if (suggestions) coverArtworkData = suggestions;
   const g = curGame();
   if (g) {
     setArt($('cp-art'), g, bg ? (g.banner_url || artUrl(g)) : g.poster_url, bg ? null : coverPosition);
@@ -609,12 +792,15 @@ function setCoverMode(mode, suggestions = null) {
       ? (g.is_custom_background ? 'SFONDO PERSONALIZZATO' : 'SFONDO ATTUALE')
       : t(g.is_custom_cover ? 'cover.st_custom' : 'cover.st_default').toUpperCase();
   }
-  if (suggestions) renderArtworkSuggestions(suggestions);
+  if (coverArtworkData) renderArtworkSuggestions(coverArtworkData);
 }
 
 function renderArtworkSuggestions(data) {
   const grid = $('cp-suggestions');
   const list = coverMode === 'background' ? (data.background_suggestions || []) : (data.suggestions || []);
+  const g = curGame();
+  const activeUrl = g && (coverMode === 'background' ? (g.banner_url || artUrl(g)) : (g.poster_url || artUrl(g)));
+  grid.setAttribute('aria-busy', 'false');
   grid.innerHTML = '';
   if (!list.length) {
     grid.innerHTML = '<div class="col-span-full p-3 text-on-surface-variant font-body-sm">' + esc(t('cover.none')) + '</div>';
@@ -624,8 +810,11 @@ function renderArtworkSuggestions(data) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'cover-opt';
+    const isCurrent = !!activeUrl && s.url === activeUrl;
+    b.classList.toggle('is-current', isCurrent);
     b.title = s.title || '';
-    b.setAttribute('aria-label', s.title || 'Artwork');
+    b.setAttribute('aria-pressed', String(isCurrent));
+    b.setAttribute('aria-label', `${s.title || 'Artwork'}${isCurrent ? ' · in uso' : ''}`);
     b.innerHTML = `<img src="${esc(s.url)}" alt="" loading="lazy" onerror="this.parentElement.remove()"><span class="cover-opt-label">${esc(s.title || 'Artwork')}</span>`;
     b.onclick = () => applyArtwork((curGame() || {}).id, s.url, coverMode);
     grid.appendChild(b);
@@ -635,6 +824,8 @@ function renderArtworkSuggestions(data) {
 async function openCoverModal() {
   const g = curGame();
   if (!g) return;
+  const requestToken = ++coverRequestToken;
+  coverArtworkData = null;
   coverMode = 'cover';
   const savedPosition = g.cover_position || { x: 50, y: 25 };
   coverPosition = { x: Number(savedPosition.x ?? 50), y: Number(savedPosition.y ?? 25) };
@@ -647,17 +838,22 @@ async function openCoverModal() {
   setCoverMode('cover');
 
   const grid = $('cp-suggestions');
+  grid.setAttribute('aria-busy', 'true');
   grid.innerHTML = '<div class="col-span-full p-3 text-on-surface-variant font-body-sm">' + esc(t('cover.loading')) + '</div>';
+  $('cp-mode-cover').onclick = () => setCoverMode('cover', coverArtworkData);
+  $('cp-mode-background').onclick = () => setCoverMode('background', coverArtworkData);
   openModal('cover');
   sfx('playSelect');
 
   try {
     const r = await fetch(`/api/game/covers?id=${encodeURIComponent(g.id)}`);
     const d = await r.json();
+    if (requestToken !== coverRequestToken || modalOpen !== 'cover') return;
+    coverArtworkData = d;
     renderArtworkSuggestions(d);
-    $('cp-mode-cover').onclick = () => setCoverMode('cover', d);
-    $('cp-mode-background').onclick = () => setCoverMode('background', d);
   } catch (e) {
+    if (requestToken !== coverRequestToken || modalOpen !== 'cover') return;
+    grid.setAttribute('aria-busy', 'false');
     grid.innerHTML = '<div class="col-span-full p-3 text-error font-body-sm">' + esc(t('cover.error')) + '</div>';
   }
 }
@@ -684,6 +880,7 @@ async function applyArtwork(id, url, mode = coverMode) {
       setArt($('cp-art'), g, url, background ? null : coverPosition);
       if (!background) setArt($('cp-tile-art'), g, url, coverPosition);
     }
+    if (coverArtworkData) renderArtworkSuggestions(coverArtworkData);
     $('cp-status').textContent = background ? 'SFONDO PERSONALIZZATO' : t('cover.st_custom').toUpperCase();
     refreshKeepSelection();
     showToast(background ? 'Sfondo aggiornato' : t('toast.cover_ok'), 'check_circle');
@@ -709,6 +906,7 @@ async function browseArtwork() {
       else { g.poster_url = url; g.is_custom_cover = true; }
       setArt($('cp-art'), g, url, background ? null : coverPosition);
       if (!background) setArt($('cp-tile-art'), g, url, coverPosition);
+      if (coverArtworkData) renderArtworkSuggestions(coverArtworkData);
       $('cp-status').textContent = background ? 'SFONDO PERSONALIZZATO' : t('cover.st_custom').toUpperCase();
       refreshKeepSelection();
       showToast(t('toast.file_ok'), 'check_circle');
@@ -745,6 +943,7 @@ async function resetArtwork() {
       setArt($('cp-tile-art'), g, g.poster_url, coverPosition);
       $('cp-status').textContent = t('cover.st_default').toUpperCase();
     }
+    if (coverArtworkData) renderArtworkSuggestions(coverArtworkData);
     refreshKeepSelection();
     showToast(background ? 'Sfondo predefinito ripristinato' : t('toast.cover_reset'), 'refresh');
     sfx('playSelect');
@@ -770,6 +969,7 @@ async function openLaunch() {
   if (currentCat !== 'store' && hasAddTile() && selectedIndex === getFilteredGames().length) { addCustomApp(); return; }
   const g = curGame();
   if (!g || modalOpen === 'launch') return;
+  launchAccepted = false;
   if (modalOpen) {
     $(MODALS[modalOpen]).classList.remove('on');
     focusEl = prevFocus;
@@ -781,7 +981,6 @@ async function openLaunch() {
   if (launchBg) launchBg.style.backgroundImage = launchArt ? `url("${String(launchArt).replace(/"/g, '%22')}")` : 'none';
   $('ltitle').textContent = g.name;
   $('lbar').style.width = '0%';
-  $('ldone').classList.add('hidden');
   $('lcancel').classList.remove('hidden');
   $('lstatus').textContent = t('launch.check');
   openModal('launch');
@@ -812,13 +1011,20 @@ async function openLaunch() {
           if (window.SFX && !g.launcher_missing) SFX.setForeground(false);
           showToast(g.launcher_missing ? 'Download ufficiale aperto' : t('toast.launched', { name: g.name }), g.launcher_missing ? 'download' : 'play_arrow');
           rumble('rumbleSoft');
+          if (!g.launcher_missing) {
+            // Windows ha accettato il comando, ma il gioco potrebbe non essere
+            // ancora visibile. Chiudiamo il modal quando FEYORA perde il focus.
+            launchAccepted = true;
+            // Il gioco può aver preso il focus prima che la risposta API arrivi.
+            if (document.visibilityState === 'hidden' || !document.hasFocus()) {
+              closeLaunchAfterFocusLoss();
+            }
+          }
         }
       } catch (e) {
         $('lstatus').textContent = t('launch.conn', { e: e.message });
       }
-      $('ldone').classList.remove('hidden');
       $('lcancel').classList.add('hidden');
-      setFocus($('ldone'));
     }, 1800)
   ];
 }
@@ -843,10 +1049,11 @@ function setFocus(el) {
   document.querySelectorAll('.focused').forEach((e) => e.classList.remove('focused'));
   focusEl = el;
   el.classList.add('focused');
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: el.closest && (el.closest('#store-page') || el.closest('#owned-page')) ? 'auto' : 'smooth' });
 
-  if (el.classList.contains('store-card')) {
-    const t = storeState.tiles[Number(el.dataset.i)];
+  const storeCard = el.classList.contains('store-card') ? el : (el.closest && el.closest('.store-card'));
+  if (storeCard) {
+    const t = storeState.tiles[Number(storeCard.dataset.i)];
     if (t && t !== storeSpot) setStoreSpotlight(t);
   }
 
@@ -1013,6 +1220,40 @@ function navigateModal(dir) {
     return;
   }
 
+  if (modalOpen === 'owned') {
+    const games = Array.from(document.querySelectorAll('#owned-grid .owned-game'));
+    const connect = $('owned-connect-accounts');
+    const back = $('owned-close');
+    if (focusEl === connect || focusEl === back) {
+      if (dir === 'left' && focusEl === back) setFocus(connect);
+      else if (dir === 'right' && focusEl === connect) setFocus(back);
+      else if (dir === 'down' && games.length) setFocus(games[0]);
+      return;
+    }
+    const index = games.indexOf(focusEl);
+    if (index < 0) { setFocus(connect); return; }
+    const current = games[index].getBoundingClientRect();
+    const cx = current.left + current.width / 2;
+    const cy = current.top + current.height / 2;
+    let next = null;
+    let bestScore = Infinity;
+    games.forEach((candidate, candidateIndex) => {
+      if (candidateIndex === index) return;
+      const rect = candidate.getBoundingClientRect();
+      const dx = rect.left + rect.width / 2 - cx;
+      const dy = rect.top + rect.height / 2 - cy;
+      if ((dir === 'left' || dir === 'right') && Math.abs(dy) > current.height * 0.35) return;
+      const primary = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
+      if (primary <= 1) return;
+      const secondary = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
+      const score = primary + secondary * 1.8;
+      if (score < bestScore) { bestScore = score; next = candidate; }
+    });
+    if (next) setFocus(next);
+    else if (dir === 'up') setFocus(connect);
+    return;
+  }
+
   if (modalOpen === 'cover') {
     const isModeCover = focusEl.id === 'cp-mode-cover';
     const isModeBackground = focusEl.id === 'cp-mode-background';
@@ -1101,8 +1342,22 @@ function activate() {
   if (!el) return;
   if (el.tagName === 'INPUT') { focusTextInput(el); return; }
   if (el.id === 'add-tile') { addCustomApp(); return; }
+  if (el.id === 'library-tile') { openOwnedLibrary(); return; }
+  if (el.classList.contains('owned-game')) { installOwnedGame(el.dataset.appid, el.dataset.name, el.dataset.store); return; }
   if (el.classList.contains('set-cat')) { navigateSettings('right'); return; }
   if (el.classList.contains('game-card')) { openLaunch(); return; }
+  if (el.classList.contains('store-card')) {
+    storeState.selectedKey = el.dataset.key;
+    document.querySelectorAll('#store-grid .store-card').forEach((card) => {
+      const selected = card === el;
+      card.classList.toggle('store-selected', selected);
+      card.setAttribute('aria-pressed', String(selected));
+    });
+    const firstOffer = el.querySelector('.sc-row[data-store]');
+    if (firstOffer) setFocus(firstOffer);
+    else showToast(t('toast.open_page_err'), 'error');
+    return;
+  }
   el.click();
 }
 
@@ -1141,7 +1396,7 @@ GamepadManager.on('action', ({ action }) => {
     case 'b':
       if (getHomeZone() === 'store') {
         const tab = document.querySelector('#cats-nav .tab[data-cat="store"]');
-        if (tab) { setFocus(tab); sfx('playBack'); }
+        if (tab) { showStoreKeyboard(false); setFocus(tab); sfx('playBack'); }
       } else if (getHomeZone() !== 'carousel') {
         focusCard();
         sfx('playBack');
@@ -1401,6 +1656,7 @@ function setCats() {
       tg('show_emu', 'set.emu', 'set.emu_d'),
       tg('platforms.steam', 'set.steam', 'set.steam_d'),
       tg('platforms.epic', 'set.epic', 'set.epic_d'),
+      { type: 'button', id: 'accounts_helper', label: 'owned.connect_accounts', desc: 'owned.connect_desc', icon: 'qr_code_2', run: openSteamSetup },
       sel('sort', 'set.sort', 'set.sort_d', () => ['recent', 'hours', 'added'].map((k) => [k, t('sort.' + k)]), 'recent'),
       { type: 'keyrow', id: 'sgdb', label: 'set.sgdb', desc: 'set.sgdb_d', endpoint: '/api/sgdb/key', flag: 'sgdb_enabled',
         after: (on) => { showToast(t(on ? 'set.sgdb_on_toast' : 'set.sgdb_off_toast'), 'image'); if (on) { allGames.forEach((g) => { g.sgdb_done = false; }); fillSgdbArt(); } } },
@@ -1440,6 +1696,9 @@ function setCats() {
           } catch (e) { showToast(t('set.net_err'), 'error'); }
         } },
       { type: 'button', id: 'quit', label: 'set.quit', icon: 'power_settings_new', run: () => quitApp() },
+    ] },
+    { id: 'thanks', label: 'set.cat.thanks', icon: 'volunteer_activism', rows: [
+      { type: 'credit', id: 'playnite', label: 'Playnite', desc: 'set.thanks.playnite_desc', value: 'playnite.link' },
     ] },
   ];
 }
@@ -1552,14 +1811,17 @@ function buildSetRow(def) {
     if (def.out) { const out = document.createElement('div'); out.id = 'set-test-out'; out.className = 'set-test-out'; row.appendChild(out); }
   } else if (def.type === 'info') {
     row.innerHTML = left + `<span class="font-label-lg text-label-lg text-on-surface-variant text-right break-all max-w-[22rem]">${esc(def.value())}</span>`;
+  } else if (def.type === 'credit') {
+    row.classList.add('srow-credit');
+    row.innerHTML = left + `<span class="credit-source"><span class="material-symbols-outlined" aria-hidden="true">favorite</span><span>${esc(def.value)}</span></span>`;
   } else if (def.type === 'text') {
-    row.innerHTML = left + `<input type="text" autocomplete="off" spellcheck="false" maxlength="24" class="srow-in" value="${esc(def.get())}" placeholder="${esc(t(def.ph || ''))}">`;
+    row.innerHTML = left + `<input type="text" autocomplete="off" spellcheck="false" maxlength="${def.id === 'steam_id' ? 20 : 24}" class="srow-in" value="${esc(def.get())}" placeholder="${esc(t(def.ph || ''))}">`;
     const inp = row.querySelector('input');
     prim(inp);
     inp.addEventListener('change', () => def.set(inp.value));
     inp.addEventListener('blur', () => def.set(inp.value));
   } else if (def.type === 'keyrow') {
-    row.innerHTML = left + `<div class="flex items-center gap-space-sm w-full mt-space-sm"><input type="text" autocomplete="off" spellcheck="false" class="srow-in flex-1 min-w-0" placeholder="${esc(t('set.key_ph'))}"><button type="button" class="srow-btn">${esc(t('set.save'))}</button></div><div class="font-body-sm text-body-sm text-on-surface-variant mt-1 key-status"></div>`;
+    row.innerHTML = left + `<div class="flex items-center gap-space-sm w-full mt-space-sm"><input type="${def.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" class="srow-in flex-1 min-w-0" placeholder="${esc(t('set.key_ph'))}"><button type="button" class="srow-btn">${esc(t('set.save'))}</button></div><div class="font-body-sm text-body-sm text-on-surface-variant mt-1 key-status"></div>`;
     const inp = row.querySelector('input'); const btn = row.querySelector('button'); const st = row.querySelector('.key-status');
     prim(inp); btn.classList.add('sf'); btn.setAttribute('data-sec', '');
     st.textContent = settings[def.flag] ? t('set.key_on') : t('set.key_none');
@@ -1567,10 +1829,12 @@ function buildSetRow(def) {
       const key = inp.value.trim();
       st.textContent = t(key ? 'set.key_checking' : 'set.key_removing');
       try {
-        const d = await (await post(def.endpoint, { key })).json();
+        const payload = { key };
+        if (def.includeSteamId) payload.steam_id = settings.steam_id || '';
+        const d = await (await post(def.endpoint, payload)).json();
         if (!d.ok) { st.textContent = d.error || t('set.key_invalid'); sfx('playBack'); return; }
         settings[def.flag] = !!d.enabled; inp.value = ''; st.textContent = settings[def.flag] ? t('set.key_on') : t('set.key_none');
-        sfx('playSelect'); def.after(!!d.enabled);
+        sfx('playSelect'); if (def.after) def.after(!!d.enabled);
       } catch (e) { st.textContent = t('set.net_err'); }
     };
     btn.onclick = save;
@@ -1704,6 +1968,179 @@ function buildAddTile() {
   return c;
 }
 
+function buildLibraryTile() {
+  const c = document.createElement('div');
+  c.className = 'game-card add-tile';
+  c.id = 'library-tile';
+  c.setAttribute('role', 'button');
+  c.innerHTML = `<div class="flex flex-col items-center justify-center gap-2 w-full text-on-surface-variant py-8"><span class="material-symbols-outlined text-[56px] text-primary">video_library</span><span class="font-headline-sm font-bold text-on-surface">${esc(t('owned.title'))}</span><span class="font-body-sm">${esc(t('owned.tile_desc'))}</span></div>`;
+  const tileIdx = () => getFilteredGames().length + (hasAddTile() ? 1 : 0);
+  c.onclick = () => { if (selectedIndex === tileIdx()) openOwnedLibrary(); else { selectGame(tileIdx()); setFocus(c); } };
+  c.onmouseenter = () => { if (selectedIndex !== tileIdx()) selectGame(tileIdx(), false); };
+  return c;
+}
+
+async function openOwnedLibrary() {
+  openModal('owned');
+  const grid = $('owned-grid');
+  const status = $('owned-status');
+  grid.innerHTML = '';
+  status.textContent = t('owned.loading_generic');
+  try {
+    const providers = [];
+    if (settings.steam_library_enabled) providers.push(['steam', '/api/steam/library']);
+    if (settings.epic_library_enabled) providers.push(['epic', '/api/epic/library']);
+    if (!providers.length) {
+      status.textContent = t('owned.empty_generic');
+      setFocus($('owned-connect-accounts'));
+      return;
+    }
+    const fetched = await Promise.allSettled(providers.map(async ([store, url]) => {
+      const response = await fetch(url);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || t('owned.error_generic'));
+      return (data.games || []).map((game) => ({ ...game, store }));
+    }));
+    const games = fetched.filter((item) => item.status === 'fulfilled').flatMap((item) => item.value);
+    const failures = fetched.filter((item) => item.status === 'rejected');
+    if (!games.length && failures.length) throw failures[0].reason;
+    status.textContent = games.length ? t('owned.count', { n: games.length }) : t('owned.empty_generic');
+    if (failures.length) status.textContent += ` · ${failures.length} ${t('owned.error_generic')}`;
+    games.forEach((game) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'owned-game sf';
+      button.dataset.appid = game.appid; button.dataset.name = game.name; button.dataset.store = game.store;
+      button.style.setProperty('--owned-order', String(grid.children.length));
+      button.setAttribute('aria-label', `${t('owned.install_action')}: ${game.name}`);
+      const cover = game.cover_url || (game.store === 'steam' ? `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${encodeURIComponent(game.appid)}/library_600x900.jpg` : '');
+      button.innerHTML = `<span class="owned-art"><span class="sc-fallback material-symbols-outlined">sports_esports</span>${cover ? `<img loading="lazy" src="${esc(cover)}" alt="">` : ''}</span><span class="owned-title" title="${esc(game.name)}">${esc(game.name)}</span><span class="sc-cta"><span>${esc(t('owned.install_action'))}</span><span class="material-symbols-outlined">download</span></span>`;
+      const image = button.querySelector('img');
+      if (image) image.onerror = (event) => { event.currentTarget.remove(); };
+      button.onclick = () => installOwnedGame(game.appid, game.name, game.store);
+      grid.appendChild(button);
+    });
+    setFocus(document.querySelector('#owned-grid .owned-game') || $('owned-connect-accounts'));
+  } catch (error) {
+    status.textContent = error.message || t('owned.error_generic');
+  }
+}
+
+async function installOwnedGame(appid, name, store = 'steam') {
+  try {
+    const endpoint = store === 'epic' ? '/api/epic/install' : '/api/steam/install';
+    const response = await post(endpoint, { appid });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || t('owned.error'));
+    showToast(t('owned.started', { name }), 'download');
+  } catch (error) { showToast(error.message || t('owned.error'), 'error'); }
+}
+
+async function pollEpicConnection() {
+  try {
+    const response = await fetch('/api/epic/library/status', { cache: 'no-store' });
+    if (!response.ok) return;
+    const state = await response.json();
+    const justConnected = state.connected && !settings.epic_library_enabled;
+    settings.epic_library_enabled = Boolean(state.connected);
+    if (justConnected) {
+      showToast(t('owned.epic_connected'), 'check_circle');
+      if (modalOpen === 'owned') openOwnedLibrary();
+    }
+  } catch (_) {
+    // The Helper can be offline while the PC launcher remains open.
+  }
+}
+
+async function openSteamSetup() {
+  clearTimeout(steamSetupSuccessTimer);
+  steamSetupSuccessTimer = null;
+  openModal('steam-setup');
+  const image = $('steam-setup-qr');
+  const link = $('steam-setup-link');
+  const status = $('steam-setup-status');
+  $('steam-setup-key').value = '';
+  $('steam-setup-keybox').classList.add('hidden');
+  image.classList.add('hidden');
+  image.style.display = 'none';
+  image.onload = null;
+  image.onerror = null;
+  link.textContent = '';
+  status.textContent = t('owned.setup_starting');
+  clearTimeout(steamSetupPollTimer);
+  try {
+    const response = await post('/api/steam/setup/start', {});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || t('owned.setup_error'));
+    if (typeof data.qr_data_uri !== 'string' || !data.qr_data_uri.startsWith('data:image/png;base64,')) {
+      throw new Error(t('owned.qr_error'));
+    }
+    image.onload = () => { image.style.display = 'block'; };
+    image.onerror = () => {
+      image.style.display = 'none';
+      statusText(t('owned.qr_error'));
+    };
+    image.src = data.qr_data_uri;
+    image.classList.remove('hidden');
+    image.style.display = 'block';
+    link.href = data.url;
+    link.textContent = data.url;
+    status.textContent = t('owned.setup_scan');
+    pollSteamSetup();
+  } catch (error) {
+    status.textContent = error.message || t('owned.setup_error');
+  }
+}
+
+async function pollSteamSetup() {
+  if (modalOpen !== 'steam-setup') return;
+  try {
+    const response = await fetch('/api/steam/setup/status');
+    const data = await response.json();
+    if (!response.ok || data.status === 'stopped') throw new Error(t('owned.setup_expired'));
+    if (data.status === 'steam_connected') {
+      statusText(t('owned.setup_key'));
+      const keybox = $('steam-setup-keybox');
+      const newlyShown = keybox.classList.contains('hidden');
+      keybox.classList.remove('hidden');
+      if (newlyShown) setFocus($('steam-setup-key'));
+    }
+    else if (data.status === 'complete') {
+      settings.steam_library_enabled = true;
+      statusText(t('owned.setup_done'));
+      clearTimeout(steamSetupPollTimer);
+      steamSetupSuccessTimer = setTimeout(() => {
+        steamSetupSuccessTimer = null;
+        if (modalOpen === 'steam-setup') closeModal();
+      }, 2200);
+      return;
+    } else statusText(t('owned.setup_scan'));
+  } catch (error) {
+    statusText(error.message || t('owned.setup_error'));
+    clearTimeout(steamSetupPollTimer);
+    return;
+  }
+  steamSetupPollTimer = setTimeout(pollSteamSetup, 1800);
+}
+
+function statusText(message) {
+  const status = $('steam-setup-status');
+  if (status) status.textContent = message;
+}
+
+async function submitSteamSetupKey() {
+  const keyInput = $('steam-setup-key');
+  try {
+    const response = await post('/api/steam/setup/complete', { key: keyInput.value.trim() });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || t('owned.setup_error'));
+    keyInput.value = '';
+    $('steam-setup-keybox').classList.add('hidden');
+    pollSteamSetup();
+  } catch (error) {
+    statusText(error.message || t('owned.setup_error'));
+  }
+}
+
 async function addCustomApp() {
   showToast(t('toast.pick_app'), 'folder_open');
   try {
@@ -1744,7 +2181,7 @@ async function removeCustom() {
 
 // ---------------------------------------------------------------- Store / comparatore prezzi
 const STORES = [['steam', 'Steam'], ['epic', 'Epic'], ['xbox', 'Xbox']];
-const storeState = { tiles: [], errors: {}, mode: 'home', loading: false, token: 0, q: '' };
+const storeState = { tiles: [], errors: {}, mode: 'home', loading: false, token: 0, q: '', selectedKey: null };
 
 function storeKey(tile) {
   return String(tile && tile.title || '').trim().toLocaleLowerCase();
@@ -1807,30 +2244,44 @@ async function loadStore(refresh = false) {
   renderStore();
 }
 
-async function openUrl(url) {
+async function openUrl(url, successMessage = null) {
   try {
     const r = await (await post('/api/open', { url })).json();
-    if (r.ok) { showToast(t('toast.open_page'), 'open_in_new'); sfx('playSelect'); }
-    else showToast(t('toast.open_page_err'), 'error');
+    if (r.ok) { showToast(successMessage || t('toast.open_page'), 'open_in_new'); sfx('playSelect'); return true; }
+    return false;
   } catch (e) {
-    showToast(t('toast.open_err'), 'error');
+    return false;
   }
 }
 
 function storeOfferUrl(tile, preferred = null) {
   if (!tile || !tile.offers) return '';
-  const candidates = [];
-  if (preferred && tile.offers[preferred]) candidates.push(tile.offers[preferred].url);
-  if (tile.best && tile.offers[tile.best]) candidates.push(tile.offers[tile.best].url);
-  Object.values(tile.offers).forEach((offer) => candidates.push(offer && offer.url));
+  // Se l'utente ha scelto uno store, non aprire silenziosamente l'offerta di un altro.
+  const candidates = preferred
+    ? [tile.offers[preferred] && tile.offers[preferred].url]
+    : [tile.best && tile.offers[tile.best] && tile.offers[tile.best].url,
+      ...Object.values(tile.offers).map((offer) => offer && offer.url)];
   const url = candidates.find((value) => /^https?:\/\//i.test(String(value || '').trim()));
   return String(url || '').trim();
 }
 
-function openStoreTile(tile, preferred = null) {
+function storeSearchUrl(tile, store) {
+  const query = encodeURIComponent(tile && tile.title || '');
+  const locale = (I18N.localeTag && I18N.localeTag()) || 'it-IT';
+  if (store === 'steam') return `https://store.steampowered.com/search/?term=${query}`;
+  if (store === 'epic') return `https://store.epicgames.com/${locale.split('-')[0]}/browse?q=${query}`;
+  if (store === 'xbox') return `https://www.xbox.com/${locale}/Search/Results?q=${query}`;
+  return '';
+}
+
+async function openStoreTile(tile, preferred = null) {
+  const store = preferred || tile.best || Object.keys(tile.offers || {})[0];
   const url = storeOfferUrl(tile, preferred);
-  if (url) openUrl(url);
-  else showToast(t('toast.open_page_err'), 'error');
+  if (!url) { showToast(t('toast.open_page_err'), 'error'); return; }
+  if (await openUrl(url)) return;
+  // Se il link dell'offerta non si apre, passa subito alla ricerca sullo store reale.
+  const directUrl = storeSearchUrl(tile, store);
+  if (!directUrl || !await openUrl(directUrl, 'Apertura diretta')) showToast(t('toast.open_page_err'), 'error');
 }
 
 const STORE_ICONS = { steam: 'desktop_windows', epic: 'storefront', xbox: 'sports_esports' };
@@ -1904,7 +2355,10 @@ function buildStoreTile(t, idx) {
   el.className = 'store-card group';
   el.dataset.i = idx;
   el.dataset.key = storeKey(t);
+  const selected = storeState.selectedKey === el.dataset.key;
+  el.classList.toggle('store-selected', selected);
   el.setAttribute('role', 'button');
+  el.setAttribute('aria-pressed', String(selected));
   const best = t.best && t.offers[t.best];
   const badge = best ? `<span class="sc-badge">${esc(I18N.t('store.badge', { store: STORE_LABEL[t.best].replace(' Store', '').replace(' Games', '') }))}</span>` : '';
   const disc = best && best.discount > 0 ? `<span class="sc-disc">-${best.discount}%</span>` : '';
@@ -2016,6 +2470,21 @@ function spatialNext(list, from, dir) {
 
 function navigateStore(dir) {
   const q = $('store-q');
+  if (storeKeyboardOpen) {
+    if (focusEl === q && dir === 'down') {
+      setFocus($('store-virtual-keyboard').querySelector('.vk-key'));
+      sfx('playMove');
+      return;
+    }
+    if (focusEl && focusEl.closest('#store-virtual-keyboard')) {
+      const keys = Array.from(document.querySelectorAll('#store-virtual-keyboard .vk-key'));
+      const next = spatialNext(keys, focusEl, dir);
+      if (next) setFocus(next);
+      else if (dir === 'up' && Number(focusEl.dataset.row) === 0) setFocus(q);
+      sfx('playMove');
+      return;
+    }
+  }
   const rf = $('store-refresh');
   const so = $('sh-open');
   const sr = $('sh-refresh');
@@ -2023,6 +2492,28 @@ function navigateStore(dir) {
   const tiles = Array.from(document.querySelectorAll('#store-grid .store-card'));
   const tab = document.querySelector('#cats-nav .tab[data-cat="store"]');
   const firstBelow = soOk ? so : (tiles[0] || q);
+  const focusedStoreRow = focusEl && focusEl.closest && focusEl.closest('.sc-row[data-store]');
+  if (focusedStoreRow) {
+    const card = focusedStoreRow.closest('.store-card');
+    const rows = Array.from(card.querySelectorAll('.sc-row[data-store]'));
+    const rowIndex = rows.indexOf(focusedStoreRow);
+    if (focusEl.classList.contains('sc-direct-open') && dir === 'left') setFocus(focusedStoreRow);
+    else if (dir === 'right' && !focusEl.classList.contains('sc-direct-open')) {
+      const directButton = focusedStoreRow.querySelector('.sc-direct-open');
+      if (directButton) setFocus(directButton);
+      else return;
+    } else if (dir === 'up') setFocus(rowIndex > 0 ? rows[rowIndex - 1] : card);
+    else if (dir === 'down') {
+      if (rowIndex < rows.length - 1) setFocus(rows[rowIndex + 1]);
+      else {
+        const nextTile = spatialNext(tiles, card, 'down');
+        if (nextTile) setFocus(nextTile);
+      }
+    } else if (dir === 'left') setFocus(card);
+    else return;
+    sfx('playMove');
+    return;
+  }
   if (focusEl === q) {
     if (dir === 'right') setFocus(rf);
     else if (dir === 'down') setFocus(firstBelow);
@@ -2082,14 +2573,70 @@ function updateClock() {
 }
 
 // ---------------------------------------------------------------- Bindings & Initialization
+function blockPhysicalMouseInput() {
+  let lastTouchAt = 0;
+  let lastMouseAt = 0;
+  let lastKeyboardAt = 0;
+  const stop = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    event.stopPropagation();
+  };
+
+  const pointerEvents = ['pointerdown', 'pointerup', 'pointermove', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave', 'pointercancel'];
+  pointerEvents.forEach((type) => window.addEventListener(type, (event) => {
+    if (!event.isTrusted) return;
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      if (type === 'pointerdown') lastTouchAt = Date.now();
+      return;
+    }
+    if (event.pointerType === 'mouse') {
+      lastMouseAt = Date.now();
+      stop(event);
+    }
+  }, { capture: true, passive: false }));
+
+  const mouseEvents = ['mousedown', 'mouseup', 'mousemove', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave', 'auxclick', 'contextmenu', 'dragstart', 'drop'];
+  mouseEvents.forEach((type) => window.addEventListener(type, (event) => {
+    if (!event.isTrusted) return;
+    const touchGenerated = Date.now() - lastTouchAt < 900;
+    if (!touchGenerated) {
+      lastMouseAt = Date.now();
+      stop(event);
+    }
+  }, { capture: true, passive: false }));
+
+  window.addEventListener('keydown', (event) => {
+    if (event.isTrusted) lastKeyboardAt = Date.now();
+  }, { capture: true });
+
+  window.addEventListener('click', (event) => {
+    if (!event.isTrusted) return; // Activation via GamepadManager.el.click().
+    const touchGenerated = !!(event.sourceCapabilities && event.sourceCapabilities.firesTouchEvents)
+      || (Date.now() - lastTouchAt < 900 && lastTouchAt >= lastMouseAt);
+    const keyboardGenerated = event.detail === 0 && Date.now() - lastKeyboardAt < 2000;
+    if (!touchGenerated && !keyboardGenerated) stop(event);
+  }, { capture: true, passive: false });
+
+  window.addEventListener('wheel', (event) => {
+    if (event.isTrusted) stop(event);
+  }, { capture: true, passive: false });
+}
+
 function bind() {
+  blockPhysicalMouseInput();
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((eventName) => {
     window.addEventListener(eventName, markActivity, { passive: true });
   });
   window.addEventListener('blur', () => {
     if (window.SFX) SFX.setForeground(false);
+    closeLaunchAfterFocusLoss();
   });
   window.addEventListener('focus', () => {
+    if (launchReturnTimer) {
+      clearTimeout(launchReturnTimer);
+      launchReturnTimer = null;
+    }
     if (window.SFX) SFX.setForeground(true);
     markActivity();
   });
@@ -2099,17 +2646,22 @@ function bind() {
       markActivity();
     } else if (window.SFX) {
       SFX.setForeground(false);
+      closeLaunchAfterFocusLoss();
     }
   });
   // Gli input del launcher sono usati anche senza mouse: apri la tastiera
   // virtuale quando l'utente li attiva con click o con A sul gamepad.
   document.addEventListener('click', (e) => {
-    const input = e.target && e.target.closest ? e.target.closest('input[type="text"]') : null;
+    const input = e.target && e.target.closest ? e.target.closest('input[type="text"], input[type="password"]') : null;
     if (input) openOnScreenKeyboard();
   });
 
   // Hero action buttons
-  $('btn-play').onclick = openLaunch;
+  $('btn-play').onclick = () => hasLibraryTile() && selectedIndex === getFilteredGames().length + (hasAddTile() ? 1 : 0) ? openOwnedLibrary() : openLaunch();
+  $('owned-close').onclick = closeModal;
+  $('owned-connect-accounts').onclick = () => { closeModal(); openSteamSetup(); };
+  $('steam-setup-close').onclick = closeModal;
+  $('steam-setup-submit').onclick = submitSteamSetupKey;
   $('btn-cover').onclick = openCoverModal;
   $('btn-fav').onclick = toggleFavorite;
   $('btn-details').onclick = openDetails;
@@ -2123,7 +2675,11 @@ function bind() {
   $('store-refresh').onclick = () => loadStore(true);
   $('sh-open').onclick = () => { const u = $('sh-open').dataset.url; if (u) openUrl(u); };
   $('sh-refresh').onclick = () => loadStore(true);
-  $('store-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadStore(); });
+  $('store-q').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { showStoreKeyboard(false); loadStore(); }
+    else if (e.key === 'Escape') showStoreKeyboard(false);
+  });
+  initStoreKeyboard();
   let storeTimer = null;
   $('store-q').addEventListener('input', () => { clearTimeout(storeTimer); storeTimer = setTimeout(() => loadStore(), 700); });
   $('empty-rescan-btn').onclick = rescanLibrary;
@@ -2155,7 +2711,6 @@ function bind() {
   $('st-close-top').onclick = closeModal;
 
   // Launch modal
-  $('ldone').onclick = returnToHome;
   $('lcancel').onclick = closeModal;
 
   // Recalculate marquees on window resize
@@ -2198,6 +2753,9 @@ async function init() {
 
   renderCarousel();
   focusCard();
+  // Imposta esplicitamente la scena iniziale: senza questo passaggio il
+  // target musicale può restare a zero fino alla prima apertura di un modal.
+  syncMusicScene();
   if (settings.sgdb_enabled) fillSgdbArt();
 
   updateClock();
@@ -2213,6 +2771,9 @@ async function init() {
   pollMedia();
   setInterval(pollMedia, 2500);
   setInterval(renderMedia, 1000);
+
+  pollEpicConnection();
+  setInterval(pollEpicConnection, 4000);
 }
 
 window.addEventListener('DOMContentLoaded', init);

@@ -27,7 +27,7 @@ def add_submodules(pkg):
 
 
 # pywebview + backend WebView2 (pythonnet / clr_loader)
-for pkg in ("webview", "clr_loader", "pythonnet", "cloudscraper"):
+for pkg in ("webview", "clr_loader", "pythonnet", "cloudscraper", "segno"):
     add_all(pkg)
 
 # uvicorn carica protocolli e loop in modo dinamico

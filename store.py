@@ -15,6 +15,7 @@ import re
 import time
 import unicodedata
 import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
@@ -36,7 +37,8 @@ BROWSER_HEADERS = {
     "Accept": "application/json, text/plain, */*",
 }
 
-_cache = {}
+MAX_CACHE_ENTRIES = 128
+_cache = OrderedDict()
 _cache_lock = threading.Lock()
 _inflight = {}
 
@@ -60,6 +62,7 @@ def cached(key, ttl, fn):
                 _cache.pop(old_key, None)
         hit = _cache.get(key)
         if hit:
+            _cache.move_to_end(key)
             return hit[1]
         waiter = _inflight.get(key)
         if waiter is None:
@@ -79,6 +82,9 @@ def cached(key, ttl, fn):
         val = fn()
         with _cache_lock:
             _cache[key] = (time.time() + ttl, val)
+            _cache.move_to_end(key)
+            while len(_cache) > MAX_CACHE_ENTRIES:
+                _cache.popitem(last=False)
         return val
     finally:
         with _cache_lock:
@@ -629,9 +635,9 @@ def home(o):
                 favorite_tiles.append(tile)
                 favorite_names.add(norm(tile["title"]))
         tiles = favorite_tiles + [t for t in tiles if norm(t["title"]) not in favorite_names]
-        # Il catalogo può contenere 100 suggerimenti: il confronto incrociato
-        # approfondito resta sui primi 40 per evitare una raffica di richieste.
-        _fill_missing(tiles[:40], o, errors)
+        # La home mostra subito i cataloghi restituiti dai provider. Il riempimento
+        # incrociato può moltiplicare le richieste e rallentare l'apertura; il
+        # confronto approfondito resta disponibile nella ricerca per titolo.
         return {"tiles": tiles, "errors": errors, "updated": int(time.time()), "itad": bool(o["itad_key"])}
     return cached(("home", _okey(o)), 1800, build)
 
