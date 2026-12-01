@@ -174,6 +174,11 @@ def make_file_dialog(window):
 
     def pick(kind="image"):
         import webview
+        if kind == "folder":
+            folder_dialog = getattr(webview, "FileDialog", None)
+            dialog_type = folder_dialog.FOLDER if folder_dialog else webview.FOLDER_DIALOG
+            result = window.create_file_dialog(dialog_type, allow_multiple=False)
+            return result[0] if result else None
         dialog_type = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
         result = window.create_file_dialog(
             dialog_type,

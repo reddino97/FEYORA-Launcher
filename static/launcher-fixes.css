@@ -1,5 +1,181 @@
 /* Correzioni layout launcher gamepad */
 
+/* Il launcher occupa sempre il viewport: lo scroll resta solo nei pannelli interni. */
+html, body {
+  width: 100%;
+  height: 100%;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+#app {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0 !important;
+  overflow: hidden;
+}
+body > #app > main {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0 !important;
+  padding-bottom: 0 !important;
+  overflow: hidden;
+}
+body > #app > main > div:first-child {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0 !important;
+  justify-content: flex-start !important;
+}
+#home-content:not(.hidden) {
+  min-height: 0 !important;
+  max-height: 100%;
+  overflow: hidden;
+}
+#emu-page:not(.hidden) {
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+#emu-grid:not(.hidden) {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: min(34vh, 300px);
+  align-items: stretch;
+  margin: 0;
+  padding: 1rem;
+  scroll-padding: 1rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+#emu-grid:not(.hidden)::-webkit-scrollbar { display: none; width: 0; height: 0; }
+#emu-config:not(.hidden) {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+#emu-config:not(.hidden)::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.emu-manager-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  align-content: start;
+  gap: .8rem;
+  width: 100%;
+  min-height: 0;
+  padding: .2rem .15rem .7rem;
+  overflow: visible;
+}
+.emu-manager-card {
+  min-width: 0;
+  min-height: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+  padding: .9rem;
+  overflow: hidden;
+  border: 1px solid rgb(var(--c-outline-variant) / .3);
+  border-radius: 1rem;
+  background: rgb(var(--c-surface-container-high) / .78);
+  box-shadow: 0 8px 20px rgb(0 0 0 / .2);
+  transition: transform .18s ease, border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
+}
+.emu-manager-card.active { border-color: rgb(var(--c-primary) / .58); }
+.emu-manager-card:has(.emu-manager-action.focused) { border-color: rgb(var(--c-focus)); box-shadow: 0 0 0 2px rgb(var(--c-focus)), 0 10px 24px rgb(var(--c-primary) / .18); }
+.emu-manager-card-head { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.emu-manager-monogram { flex: 0 0 2.8rem; width: 2.8rem; height: 2.8rem; display: grid; place-items: center; border-radius: .75rem; background: rgb(var(--c-surface-container-lowest)); color: rgb(var(--c-primary)); font: 850 .82rem/1 Sora, sans-serif; }
+.emu-manager-state { min-width: 0; display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .5rem; border-radius: 999px; background: rgb(var(--c-surface-container-lowest) / .8); color: rgb(var(--c-on-surface-variant)); font: 750 .57rem/1.2 Sora, sans-serif; text-transform: uppercase; white-space: nowrap; }
+.emu-manager-state.ready { background: rgb(var(--c-primary-container) / .75); color: rgb(var(--c-on-primary-container)); }
+.emu-state-dot { flex: 0 0 .42rem; width: .42rem; height: .42rem; border-radius: 50%; background: rgb(var(--c-outline)); }
+.emu-manager-state.ready .emu-state-dot { background: rgb(var(--c-primary)); box-shadow: 0 0 8px rgb(var(--c-primary) / .5); }
+.emu-manager-card-title { overflow: hidden; color: rgb(var(--c-on-surface)); font: 800 .94rem/1.2 Sora, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+.emu-manager-card-subtitle { overflow: hidden; color: rgb(var(--c-on-surface-variant)); font: 550 .72rem/1.2 Manrope, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+.emu-manual-setup-tag { align-self: flex-start; max-width: 100%; padding: .3rem .55rem; border: 1px solid rgb(var(--c-primary) / .32); border-radius: 999px; background: rgb(var(--c-primary) / .1); color: rgb(var(--c-primary)); font: 750 .62rem/1.2 Manrope, sans-serif; }
+.emu-manager-card-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; margin-top: auto; color: rgb(var(--c-on-surface-variant)); font: 650 .61rem/1.25 Manrope, sans-serif; }
+.emu-manager-action { min-height: 38px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: .5rem .7rem; border: 1px solid rgb(var(--c-outline-variant) / .3); border-radius: 999px; background: rgb(var(--c-surface-container-highest)); color: rgb(var(--c-on-surface)); font: 750 .72rem/1.2 Sora, sans-serif; transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.emu-manager-action .material-symbols-outlined { font-size: 1.05rem; }
+.emu-manager-action.install { border-color: transparent; background: rgb(var(--c-primary)); color: rgb(var(--c-on-primary)); }
+.emu-manager-action.focused { outline: 2px solid rgb(var(--c-focus)); outline-offset: 2px; box-shadow: 0 0 18px rgb(var(--c-primary) / .28); transform: scale(1.015); }
+.emu-core-picker { display: flex; flex-direction: column; gap: .35rem; color: rgb(var(--c-on-surface-variant)); font: 700 .62rem/1.2 Manrope, sans-serif; }
+.emu-core-select { width: 100%; min-height: 36px; padding: .45rem .6rem; border: 1px solid rgb(var(--c-outline-variant) / .35); border-radius: .65rem; background: rgb(var(--c-surface-container-lowest)); color: rgb(var(--c-on-surface)); font: 650 .68rem/1.2 Manrope, sans-serif; }
+.emu-core-select.focused { outline: 2px solid rgb(var(--c-focus)); outline-offset: 2px; }
+.emu-folder-overlay { z-index: 70; padding: clamp(12px, 3vw, 36px); }
+.emu-folder-dialog { width: min(980px, 96vw); max-height: 90vh; display: flex; flex-direction: column; gap: .9rem; padding: clamp(1rem, 2.4vw, 1.8rem); overflow: hidden; border: 1px solid rgb(var(--c-outline-variant) / .4); border-radius: 1.4rem; background: rgb(var(--c-surface-container-low)); box-shadow: 0 24px 80px rgb(0 0 0 / .55); }
+.emu-folder-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.emu-folder-header h2 { margin: .2rem 0; color: rgb(var(--c-on-surface)); font: 800 clamp(1.15rem, 2vw, 1.7rem)/1.2 Sora, sans-serif; }
+.emu-folder-header p { margin: .3rem 0 0; color: rgb(var(--c-on-surface-variant)); font: 550 .78rem/1.45 Manrope, sans-serif; }
+.emu-folder-eyebrow { color: rgb(var(--c-primary)); font: 800 .66rem/1.2 Sora, sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+.emu-folder-header-icon { color: rgb(var(--c-primary)); font-size: 2.2rem; }
+.emu-folder-path-row { min-width: 0; display: flex; align-items: center; gap: .65rem; padding: .7rem .85rem; border: 1px solid rgb(var(--c-outline-variant) / .24); border-radius: .8rem; background: rgb(var(--c-surface-container-lowest) / .78); color: rgb(var(--c-primary)); }
+.emu-folder-path-row code { min-width: 0; overflow: hidden; color: rgb(var(--c-on-surface)); font: 600 .75rem/1.3 Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.emu-folder-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+.emu-folder-toolbar-spacer { flex: 1 1 auto; }
+.emu-folder-button { min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: .4rem; padding: .55rem .85rem; border: 1px solid rgb(var(--c-outline-variant) / .32); border-radius: 999px; font: 750 .72rem/1.2 Sora, sans-serif; }
+.emu-folder-button .material-symbols-outlined { font-size: 1.05rem; }
+.emu-folder-button.primary { border-color: transparent; background: rgb(var(--c-primary)); color: rgb(var(--c-on-primary)); }
+.emu-folder-button.secondary { background: rgb(var(--c-surface-container-high)); color: rgb(var(--c-on-surface)); }
+.emu-folder-button:disabled { opacity: .42; }
+.emu-folder-button.focused, .emu-folder-entry.focused { outline: 2px solid rgb(var(--c-focus)); outline-offset: 2px; box-shadow: 0 0 18px rgb(var(--c-primary) / .25); }
+.emu-folder-status { min-height: 1rem; margin: -.25rem 0; color: rgb(var(--c-on-surface-variant)); font: 600 .68rem/1.25 Manrope, sans-serif; }
+.emu-folder-list { min-height: 100px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); align-content: start; gap: .6rem; padding: .2rem .2rem .55rem; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(var(--c-primary-container)) transparent; }
+.emu-folder-entry { min-width: 0; min-height: 60px; display: flex; align-items: center; gap: .65rem; padding: .7rem .8rem; border: 1px solid rgb(var(--c-outline-variant) / .25); border-radius: .8rem; background: rgb(var(--c-surface-container-high) / .82); color: rgb(var(--c-on-surface)); text-align: left; transition: background-color .16s ease, transform .16s ease; }
+.emu-folder-entry .material-symbols-outlined { flex: 0 0 auto; color: rgb(var(--c-primary)); }
+.emu-folder-entry span:last-child { overflow: hidden; font: 700 .73rem/1.2 Manrope, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
+.emu-folder-entry.focused { transform: scale(1.015); background: rgb(var(--c-surface-container-highest)); }
+.emu-folder-empty { grid-column: 1 / -1; padding: 1.4rem; color: rgb(var(--c-on-surface-variant)); text-align: center; font: 600 .78rem/1.45 Manrope, sans-serif; }
+@media (max-height: 680px) { .emu-folder-dialog { max-height: 94vh; gap: .55rem; } .emu-folder-entry { min-height: 48px; } .emu-folder-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); } }
+.emu-platform-badge, .emu-selected-chip {
+  position: absolute;
+  z-index: 2;
+  top: .55rem;
+  display: inline-flex;
+  align-items: center;
+  max-width: calc(50% - .8rem);
+  overflow: hidden;
+  padding: .28rem .48rem;
+  border-radius: 999px;
+  background: rgb(var(--c-surface-container-lowest) / .88);
+  color: rgb(var(--c-on-surface));
+  font: 750 .58rem/1.2 Sora, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.emu-platform-badge { right: .55rem; color: rgb(var(--c-primary)); }
+.emu-selected-chip { left: .55rem; display: none; background: rgb(var(--c-primary)); color: rgb(var(--c-on-primary)); }
+.emu-game-card.sel .emu-selected-chip { display: inline-flex; }
+.emu-game-caption {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  padding: 1.4rem .65rem .55rem;
+  background: linear-gradient(0deg, rgb(var(--c-surface-container-lowest) / .92), transparent);
+  text-align: left;
+}
+.emu-game-title, .emu-game-system { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emu-game-title { color: rgb(var(--c-on-surface)); font: 750 .78rem/1.2 Sora, sans-serif; }
+.emu-game-system { color: rgb(var(--c-primary)); font: 700 .62rem/1.2 Manrope, sans-serif; }
+@media (max-height: 760px) {
+  #emu-grid:not(.hidden) { max-height: 28vh; }
+  .emu-game-card .art { min-height: 110px !important; }
+  #emu-config .emu-dual-config-grid { gap: .6rem; }
+  #emu-config article { gap: .75rem; padding: 1rem; }
+}
+
 /* La navigazione principale è da gamepad: il puntatore non deve coprire il focus. */
 html, html *, body {
   cursor: none !important;

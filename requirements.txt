@@ -11,3 +11,4 @@ winrt-Windows.Media.Control
 winrt-Windows.Storage.Streams
 cloudscraper
 segno
+py7zr>=1.1,<2

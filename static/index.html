@@ -222,7 +222,7 @@
         </div>
 
         <!-- ===== WIDGET ===== -->
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-gutter-sm mt-4 mb-2 items-stretch">
+        <div id="home-widgets" class="grid grid-cols-1 md:grid-cols-12 gap-gutter-sm mt-4 mb-2 items-stretch">
 
           <!-- Spotify -->
           <div id="w-spotify" class="md:col-span-4 bg-surface-container-low/75 backdrop-blur-2xl rounded-lg p-space-md shadow-xl flex flex-col justify-between">
@@ -318,6 +318,27 @@
 
       
 
+
+      <!-- ==================== EMULATORI ==================== -->
+      <section id="emu-page" class="hidden w-full px-space-xl lg:px-margin-tv max-w-[1720px] mx-auto pt-1 pb-4 flex flex-col gap-space-md">
+        <header class="flex items-center justify-between gap-space-md border-b border-outline-variant/15 pb-2">
+          <div class="flex flex-col gap-0.5"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-primary">sports_esports</span><h2 id="emu-library-title" class="font-headline-sm text-headline-sm text-on-surface font-bold uppercase tracking-wider">Libreria emulata</h2></div><span id="emu-art-status" class="font-label-md text-label-md text-on-surface-variant ml-8"></span></div>
+          <span id="emu-library-count" class="font-label-md text-label-md text-on-surface-variant">0 giochi</span>
+        </header>
+
+        <div id="emu-grid" class="flex gap-gutter-sm p-4 -m-4 overflow-x-auto no-scrollbar"></div>
+
+        <div id="emu-config" class="hidden flex flex-col gap-space-md w-full max-w-6xl mx-auto">
+          <div class="flex items-center justify-between gap-space-md">
+            <div><h2 class="font-headline-md text-headline-md text-on-surface font-bold">Gestione emulatori</h2><p id="emu-config-description" class="font-body-sm text-body-sm text-on-surface-variant">Installa un emulatore e aggiungi la cartella in cui tieni i tuoi giochi.</p></div>
+            <button id="emu-config-close" data-f class="fbtn px-space-md py-space-sm rounded-full bg-surface-container-high text-on-surface font-label-lg font-bold">Torna alla libreria</button>
+          </div>
+          <section id="emu-manager-overview" class="flex flex-col gap-space-md w-full">
+            <div class="flex items-center justify-between gap-space-sm"><div><h3 class="font-headline-sm text-headline-sm text-on-surface font-bold uppercase tracking-wide">Emulatori installati e disponibili</h3><p class="font-body-sm text-body-sm text-on-surface-variant">Dopo l’installazione, aggiungi la cartella dei giochi per importarli nella libreria.</p></div><span id="emu-manager-count" class="font-label-md text-label-md text-primary">9 piattaforme</span></div>
+            <div id="emu-manager-grid" class="emu-manager-grid"></div>
+          </section>
+        </div>
+      </section>
 
       <!-- ==================== NEGOZIO: COMPARATORE PREZZI ==================== -->
       <section id="store-page" class="hidden w-full px-space-xl lg:px-margin-tv max-w-[1720px] mx-auto pt-6 pb-8 flex flex-col gap-space-xl min-h-[calc(100vh-5rem)]">
@@ -628,6 +649,32 @@
       </div>
       <button id="steam-setup-close" class="sf steam-qr-close" data-i18n="cover.close">Chiudi [B]</button>
     </div>
+  </div>
+
+  <!-- Selettore cartelle integrato, interamente navigabile da gamepad -->
+  <div id="m-emu-folder" class="modal-overlay emu-folder-overlay" role="dialog" aria-modal="true" aria-labelledby="emu-folder-title">
+    <section class="emu-folder-dialog">
+      <header class="emu-folder-header">
+        <div>
+          <span class="emu-folder-eyebrow">Libreria emulata</span>
+          <h2 id="emu-folder-title">Scegli la cartella dei giochi</h2>
+          <p>Usa la croce direzionale per esplorare le cartelle e premi A per entrare.</p>
+        </div>
+        <span class="material-symbols-outlined emu-folder-header-icon" aria-hidden="true">folder_open</span>
+      </header>
+      <div class="emu-folder-path-row">
+        <span class="material-symbols-outlined" aria-hidden="true">near_me</span>
+        <code id="emu-folder-current">Scegli una posizione</code>
+      </div>
+      <div class="emu-folder-toolbar">
+        <button id="emu-folder-up" type="button" class="emu-folder-button secondary" data-f><span class="material-symbols-outlined">arrow_upward</span>Indietro</button>
+        <div class="emu-folder-toolbar-spacer"></div>
+        <button id="emu-folder-use" type="button" class="emu-folder-button primary" data-f><span class="material-symbols-outlined">check</span>Usa questa cartella</button>
+        <button id="emu-folder-cancel" type="button" class="emu-folder-button secondary" data-f>Chiudi [B]</button>
+      </div>
+      <p id="emu-folder-status" class="emu-folder-status" role="status" aria-live="polite"></p>
+      <div id="emu-folder-list" class="emu-folder-list" aria-label="Cartelle disponibili"></div>
+    </section>
   </div>
 
   <!-- ==================== MODAL: LAUNCHING OVERLAY ==================== -->

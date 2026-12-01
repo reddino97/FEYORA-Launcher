@@ -13,6 +13,8 @@ import subprocess
 import urllib.parse
 import tempfile
 import threading
+import zipfile
+from html.parser import HTMLParser
 from typing import Optional, List, Dict, Any
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Body, Query, Request
@@ -64,6 +66,18 @@ DEFAULT_DATA = {
         "lang": "it",
         "sort": "recent",
         "show_emu": True,
+        "emulation": {
+            "ps1": {"emulator": "duckstation", "games_dir": ""},
+            "ps2": {"emulator": "pcsx2", "games_dir": ""},
+            "psp": {"emulator": "ppsspp", "games_dir": ""},
+            "gamecube": {"emulator": "dolphin", "games_dir": ""},
+            "wii": {"emulator": "dolphin", "games_dir": ""},
+            "ps3": {"emulator": "rpcs3", "games_dir": ""},
+            "3ds": {"emulator": "azahar", "games_dir": ""},
+            "wiiu": {"emulator": "cemu", "games_dir": ""},
+            "switch": {"emulator": "eden", "games_dir": ""},
+            "retroarch": {"emulator": "retroarch", "games_dir": "", "core": ""},
+        },
         "ui_scale": 100,
         "reduce_motion": False,
         "show_backdrop": True,
@@ -327,6 +341,789 @@ def update_settings(payload: Dict[str, Any] = Body(...)):
     return {"status": "ok", "settings": out}
 
 
+# ==================== EMULATORI ====================
+DUCKSTATION_RELEASE_API = "https://api.github.com/repos/stenzek/duckstation/releases/latest"
+DUCKSTATION_MAX_ARCHIVE = 300 * 1024 * 1024
+DUCKSTATION_MAX_EXPANDED = 1500 * 1024 * 1024
+EMU_MAX_ARCHIVE = 1500 * 1024 * 1024
+EMU_MAX_EXPANDED = 5 * 1024 * 1024 * 1024
+_emu_install_lock = threading.Lock()
+EMU_GITHUB_HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "FEYORA-Launcher"}
+
+# Asset names are matched only against each project's official release feed.
+EMU_GITHUB_PACKAGES = {
+    "pcsx2": ("PCSX2/pcsx2", re.compile(r"pcsx2-v.*windows-x64-Qt\.7z$", re.I)),
+    "ppsspp": ("hrydgard/ppsspp", re.compile(r"PPSSPP-v.*Windows-x64\.zip$", re.I)),
+    "rpcs3": ("RPCS3/rpcs3-binaries-win", re.compile(r"rpcs3.*(?:win64|windows).*\.(?:7z|zip)$", re.I)),
+    "azahar": ("azahar-emu/azahar", re.compile(r"azahar.*windows-msvc.*\.zip$", re.I)),
+    "cemu": ("cemu-project/Cemu", re.compile(r"cemu-.*windows-x64\.zip$", re.I)),
+}
+EMU_PACKAGE_HOSTS = {
+    "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+    "dl.dolphin-emu.org", "buildbot.libretro.com", "git.eden-emu.dev", "stable.eden-emu.dev",
+}
+
+EMU_PLATFORMS = {
+    "ps1": {"name": "PlayStation 1", "emulator": "duckstation", "label": "PS1",
+            "extensions": {".cue", ".chd", ".iso", ".pbp", ".m3u"}},
+    "ps2": {"name": "PlayStation 2", "emulator": "pcsx2", "label": "PS2",
+            "extensions": {".iso", ".cso", ".chd", ".zso", ".bin", ".mdf"}},
+    "psp": {"name": "PlayStation Portable", "emulator": "ppsspp", "label": "PSP",
+            "extensions": {".iso", ".cso", ".pbp"}},
+    "gamecube": {"name": "Nintendo GameCube", "emulator": "dolphin", "label": "GameCube",
+                  "extensions": {".iso", ".gcm", ".gcz", ".rvz", ".wia", ".wbfs"}},
+    "wii": {"name": "Nintendo Wii", "emulator": "dolphin", "label": "Wii",
+            "extensions": {".iso", ".gcm", ".gcz", ".rvz", ".wia", ".wbfs"}},
+    "ps3": {"name": "PlayStation 3", "emulator": "rpcs3", "label": "PS3",
+            "extensions": {".iso", ".pkg", ".elf", ".self"}},
+    "3ds": {"name": "Nintendo 3DS", "emulator": "azahar", "label": "3DS",
+            "extensions": {".3ds", ".cci", ".cxi", ".3dsx"}},
+    "wiiu": {"name": "Nintendo Wii U", "emulator": "cemu", "label": "Wii U",
+             "extensions": {".wud", ".wux", ".wua", ".rpx", ".wuhb"}},
+    "switch": {"name": "Nintendo Switch", "emulator": "eden", "label": "Switch",
+                "extensions": {".nsp", ".xci", ".nro", ".nso"}},
+    "retroarch": {"name": "Altre console · RetroArch", "emulator": "retroarch", "label": "RetroArch",
+                  "extensions": set()},
+}
+EMU_EXECUTABLES = {
+    "pcsx2": ("PCSX2", "pcsx2-qt.exe"),
+    "ppsspp": ("PPSSPP", "PPSSPPWindows64.exe"),
+    "dolphin": ("Dolphin", "Dolphin.exe"),
+    "rpcs3": ("RPCS3", "rpcs3.exe"),
+    "azahar": ("Azahar", "azahar.exe"),
+    "cemu": ("Cemu", "Cemu.exe"),
+    "eden": ("Eden", "eden.exe"),
+    "retroarch": ("RetroArch", "retroarch.exe"),
+}
+
+EMU_MANUAL_SETUP = {
+    "ps1": "BIOS richiesto e prima configurazione nell’emulatore",
+    "ps2": "BIOS richiesto e procedura iniziale",
+    "ps3": "Firmware da installare in RPCS3",
+    "3ds": "File di sistema richiesti solo da alcuni contenuti",
+    "wiiu": "Chiavi richieste solo per alcuni formati",
+    "switch": "Prima configurazione nell’emulatore; FEYORA non fornisce file di sistema o giochi",
+    "retroarch": "Configurazione dipendente dal core scelto",
+}
+
+EMU_HELPER_FILES = {
+    "duckstation_bios": {"label": "BIOS PlayStation 1 · DuckStation", "folder": "DuckStation/bios", "ext": {".bin"}, "limit": 16 * 1024 * 1024, "filename": None},
+    "pcsx2_bios": {"label": "BIOS PlayStation 2 · PCSX2", "folder": "PCSX2/bios", "ext": {".bin"}, "limit": 32 * 1024 * 1024, "filename": None},
+    "rpcs3_firmware": {"label": "Firmware PlayStation 3 · RPCS3", "folder": "RPCS3/firmware", "ext": {".pup"}, "limit": 512 * 1024 * 1024, "filename": "PS3UPDAT.PUP"},
+    "cemu_keys": {"label": "File keys.txt · Cemu", "folder": "Cemu", "ext": {".txt"}, "limit": 2 * 1024 * 1024, "filename": "keys.txt"},
+}
+
+
+def _helper_system_files_panel(token, language="it"):
+    english = not str(language).lower().startswith("it")
+    tr = (lambda it, en: en) if english else (lambda it, en: it)
+    options = "".join(
+        f'<option value="{kind}" data-accept="{",".join(sorted(spec["ext"]))}">{html.escape(spec["label"])}</option>'
+        for kind, spec in EMU_HELPER_FILES.items()
+    )
+    return f'''<section class="key-panel system-files"><h2>{tr("File di sistema per gli emulatori", "Emulator system files")}</h2>
+<p>{tr("Invia solo file che hai già sul tuo PC. FEYORA non li scarica: li conserva nella cartella dati dell’emulatore e ti mostra il percorso. Alcuni emulatori richiedono ancora una conferma manuale.", "Send files already on your PC. FEYORA does not download them: it stores them in its emulator data folder and shows you the path. Some emulators still need manual confirmation.")}</p>
+<label for="emu-file-kind">{tr("Tipo di file", "File type")}</label><select id="emu-file-kind">{options}</select>
+<label for="emu-system-file">{tr("Seleziona file sul dispositivo", "Choose a file on this device")}</label><input id="emu-system-file" type="file" accept=".bin,.pup,.txt,.keys">
+<button id="emu-system-upload" class="primary" type="button">{tr("Invia a FEYORA", "Send to FEYORA")}</button><p id="emu-system-upload-status" role="status" class="notice" aria-live="polite">{tr("Trasferimento solo sulla rete locale. Usa una rete fidata.", "Transfer stays on your local network. Use a trusted network.")}</p>
+<script>const emuFileKinds=document.getElementById('emu-file-kind'),emuFileInput=document.getElementById('emu-system-file'),emuUploadButton=document.getElementById('emu-system-upload'),emuUploadStatus=document.getElementById('emu-system-upload-status');
+emuFileKinds.addEventListener('change',()=>{{emuFileInput.value='';emuFileInput.accept=emuFileKinds.selectedOptions[0].dataset.accept;}});
+emuFileInput.accept=emuFileKinds.selectedOptions[0].dataset.accept;
+emuUploadButton.addEventListener('click',async()=>{{const file=emuFileInput.files[0];if(!file){{emuUploadStatus.textContent={json.dumps(tr("Seleziona prima un file.", "Choose a file first."), ensure_ascii=False)};return;}}emuUploadButton.disabled=true;emuUploadStatus.textContent={json.dumps(tr("Trasferimento in corso…", "Transferring…"), ensure_ascii=False)};try{{const query=new URLSearchParams({{kind:emuFileKinds.value,filename:file.name}});const response=await fetch('/emu/upload/{token}?'+query,{{method:'POST',headers:{{'Content-Type':'application/octet-stream'}},body:file}});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Upload failed');emuUploadStatus.textContent=result.message+' '+result.path;emuFileInput.value='';}}catch(error){{emuUploadStatus.textContent=error.message||{json.dumps(tr("Invio non riuscito.", "Transfer failed."), ensure_ascii=False)};}}finally{{emuUploadButton.disabled=false;}}}});</script></section>'''
+
+
+def _emulator_paths(platform: str):
+    spec = EMU_PLATFORMS.get(platform)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    emulator = spec["emulator"]
+    if emulator == "duckstation":
+        return _duckstation_paths()
+    folder_name, executable_name = EMU_EXECUTABLES[emulator]
+    install_dir = os.path.join(paths.EMULATORS_DIR, folder_name)
+    executable = None
+    if os.path.isdir(install_dir):
+        for root, dirs, files in os.walk(install_dir, followlinks=False):
+            dirs[:] = [name for name in dirs if not os.path.islink(os.path.join(root, name))]
+            match = next((name for name in files if name.casefold() == executable_name.casefold()), None)
+            if match:
+                executable = os.path.join(root, match)
+                break
+    return install_dir, executable
+
+
+def _integrate_staged_emulator_files(emulator: str, install_dir: str):
+    """Place staged user-supplied files in documented portable locations where safe."""
+    integrations = {
+        "duckstation": ("DuckStation/bios", "bios", True),
+        "pcsx2": ("PCSX2/bios", "bios", True),
+        "cemu": ("Cemu", "", False),
+    }
+    integration = integrations.get(emulator)
+    if not integration or not os.path.isdir(install_dir):
+        return
+    source_rel, target_rel, portable = integration
+    source_dir = os.path.join(paths.EMULATORS_DIR, "system-files", source_rel)
+    if not os.path.isdir(source_dir):
+        return
+    target_dir = os.path.join(install_dir, target_rel) if target_rel else install_dir
+    os.makedirs(target_dir, exist_ok=True)
+    for filename in os.listdir(source_dir):
+        source = os.path.join(source_dir, filename)
+        if os.path.isfile(source) and not os.path.islink(source):
+            shutil.copy2(source, os.path.join(target_dir, filename))
+    if portable:
+        marker = os.path.join(install_dir, "portable.txt")
+        if not os.path.exists(marker):
+            with open(marker, "w", encoding="ascii"):
+                pass
+
+
+def _retroarch_cores():
+    install_dir, executable = _emulator_paths("retroarch")
+    if not executable:
+        return []
+    core_dir = os.path.join(os.path.dirname(executable), "cores")
+    info_dir = os.path.join(os.path.dirname(executable), "info")
+    if not os.path.isdir(core_dir):
+        return []
+    cores = []
+    for filename in os.listdir(core_dir):
+        if not filename.lower().endswith("_libretro.dll"):
+            continue
+        core_path = os.path.realpath(os.path.join(core_dir, filename))
+        if os.path.islink(core_path) or not os.path.isfile(core_path):
+            continue
+        info_path = os.path.join(info_dir, filename[:-4] + ".info")
+        core_name = filename[:-4].removesuffix("_libretro")
+        extensions = set()
+        try:
+            with open(info_path, "r", encoding="utf-8", errors="replace") as info_file:
+                for line in info_file:
+                    key, separator, value = line.partition("=")
+                    if not separator:
+                        continue
+                    value = value.strip().strip('"')
+                    if key.strip() == "corename":
+                        core_name = value or core_name
+                    elif key.strip() == "supported_extensions":
+                        extensions = {f".{ext.strip().lower().lstrip('.') }" for ext in value.split("|") if ext.strip()}
+        except OSError:
+            pass
+        cores.append({"id": filename, "name": core_name, "path": core_path,
+                      "extensions": sorted(extensions)})
+    return sorted(cores, key=lambda core: core["name"].casefold())
+
+
+def _retroarch_selected_core(data: Dict[str, Any]):
+    selected = str((((_settings_with_defaults(data).get("emulation") or {}).get("retroarch") or {}).get("core")) or "")
+    return next((core for core in _retroarch_cores() if core["id"] == selected), None)
+
+
+def _duckstation_paths():
+    install_dir = os.path.join(paths.EMULATORS_DIR, "DuckStation")
+    executable = None
+    if os.path.isdir(install_dir):
+        for root, _dirs, files in os.walk(install_dir):
+            for filename in files:
+                lower = filename.lower()
+                if lower.startswith("duckstation-qt-") and lower.endswith(".exe"):
+                    executable = os.path.join(root, filename)
+                    break
+            if executable:
+                break
+    return install_dir, executable
+
+
+def _emulator_game_by_id(data: Dict[str, Any], game_id: str):
+    settings = _settings_with_defaults(data)
+    game_path = os.path.realpath(str(game_id or ""))
+    for platform, spec in EMU_PLATFORMS.items():
+        cfg = (settings.get("emulation") or {}).get(platform) or {}
+        extensions = spec["extensions"]
+        if platform == "retroarch":
+            core = _retroarch_selected_core(data)
+            extensions = set(core["extensions"]) if core else set()
+        configured_games_dir = str(cfg.get("games_dir") or "").strip()
+        if not configured_games_dir:
+            continue
+        games_dir = os.path.realpath(configured_games_dir)
+        try:
+            inside_games_folder = os.path.commonpath((games_dir, game_path)) == games_dir
+        except ValueError:
+            inside_games_folder = False
+        if not inside_games_folder or not os.path.isfile(game_path):
+            continue
+        if os.path.splitext(game_path)[1].lower() not in extensions:
+            continue
+        cache = data.get("sgdb_cache", {}).get(game_id) or {}
+        return {
+            "id": os.path.normcase(game_path),
+            "name": os.path.splitext(os.path.basename(game_path))[0],
+            "source": "Emulator",
+            "category": "emu",
+            "platform": platform,
+            "install_path": games_dir,
+            "poster_url": data.get("custom_covers", {}).get(game_id) or cache.get("cover"),
+            "banner_url": data.get("custom_backgrounds", {}).get(game_id) or cache.get("background"),
+            "is_custom_cover": bool(data.get("custom_covers", {}).get(game_id)),
+            "is_custom_background": bool(data.get("custom_backgrounds", {}).get(game_id)),
+            "sgdb_done": bool(cache),
+            "art_style": "waves",
+            "palette": ["#252044", "#44335f", "#dc9a57", "#f4d49b"],
+            "cover_position": data.get("cover_positions", {}).get(game_id, {"x": 50, "y": 25}),
+        }
+    return None
+
+
+def _safe_extract_emulator(archive_path: str, destination: str):
+    root = os.path.realpath(destination)
+    total_size = 0
+    with zipfile.ZipFile(archive_path) as archive:
+        members = archive.infolist()
+        if len(members) > 10000:
+            raise ValueError("Archivio DuckStation non valido (troppi file).")
+        for member in members:
+            name = member.filename.replace("\\", "/")
+            parts = [part for part in name.split("/") if part not in ("", ".")]
+            if not parts or name.startswith("/") or any(part == ".." for part in parts) or any(":" in part for part in parts):
+                raise ValueError("Archivio DuckStation non valido (percorso non sicuro).")
+            mode = (member.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise ValueError("Archivio DuckStation non valido (collegamento simbolico).")
+            total_size += member.file_size
+            if total_size > DUCKSTATION_MAX_EXPANDED:
+                raise ValueError("Archivio DuckStation troppo grande.")
+            target = os.path.realpath(os.path.join(root, *parts))
+            if os.path.commonpath((root, target)) != root:
+                raise ValueError("Archivio DuckStation non valido (percorso non sicuro).")
+            if member.is_dir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with archive.open(member) as source, open(target, "wb") as output:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
+    if not any(
+        filename.lower().startswith("duckstation-qt-") and filename.lower().endswith(".exe")
+        for root, _dirs, files in os.walk(destination)
+        for filename in files
+    ):
+        raise ValueError("L'archivio ufficiale non contiene l'eseguibile Windows di DuckStation.")
+
+
+def _install_duckstation():
+    with _emu_install_lock:
+        install_dir, executable = _duckstation_paths()
+        if executable:
+            return install_dir, executable
+
+        os.makedirs(paths.EMULATORS_DIR, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".duckstation-", dir=paths.EMULATORS_DIR) as temporary:
+            archive_path = os.path.join(temporary, "duckstation.zip")
+            extract_path = os.path.join(temporary, "extracted")
+            release_response = requests.get(
+                DUCKSTATION_RELEASE_API,
+                timeout=(15, 30),
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "FEYORA-Launcher"},
+            )
+            release_response.raise_for_status()
+            release = release_response.json()
+            asset = next((item for item in release.get("assets", [])
+                          if item.get("name") == "duckstation-windows-x64-release.zip"), None)
+            if not asset:
+                raise ValueError("Il pacchetto Windows x64 non è presente nell'ultima release ufficiale.")
+            download_url = str(asset.get("browser_download_url") or "")
+            expected_digest = str(asset.get("digest") or "")
+            if not download_url.startswith("https://github.com/stenzek/duckstation/releases/download/"):
+                raise ValueError("L'indirizzo del pacchetto DuckStation non è attendibile.")
+            expected_digest = expected_digest.removeprefix("sha256:").lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_digest):
+                raise ValueError("GitHub non ha fornito un checksum SHA-256 verificabile per DuckStation.")
+            if int(asset.get("size") or 0) > DUCKSTATION_MAX_ARCHIVE:
+                raise ValueError("Il pacchetto DuckStation supera il limite di sicurezza.")
+            response = requests.get(
+                download_url,
+                stream=True,
+                timeout=(15, 60),
+                headers={"User-Agent": "FEYORA-Launcher"},
+            )
+            response.raise_for_status()
+            content_length = response.headers.get("Content-Length")
+            if content_length and int(content_length) > DUCKSTATION_MAX_ARCHIVE:
+                raise ValueError("Il pacchetto DuckStation supera il limite di sicurezza.")
+            downloaded = 0
+            digest = hashlib.sha256()
+            with response, open(archive_path, "wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 256):
+                    if not chunk:
+                        continue
+                    downloaded += len(chunk)
+                    if downloaded > DUCKSTATION_MAX_ARCHIVE:
+                        raise ValueError("Il pacchetto DuckStation supera il limite di sicurezza.")
+                    digest.update(chunk)
+                    output.write(chunk)
+            if digest.hexdigest() != expected_digest:
+                raise ValueError("Il checksum del pacchetto DuckStation non corrisponde: download scartato.")
+            os.makedirs(extract_path, exist_ok=True)
+            _safe_extract_emulator(archive_path, extract_path)
+            if os.path.exists(install_dir):
+                raise RuntimeError("La cartella DuckStation esiste già ma l'eseguibile non è stato trovato.")
+            os.replace(extract_path, install_dir)
+
+        install_dir, executable = _duckstation_paths()
+        if not executable:
+            raise RuntimeError("Installazione DuckStation incompleta.")
+        _integrate_staged_emulator_files("duckstation", os.path.dirname(executable))
+        return install_dir, executable
+
+
+def _find_installed_executable(emulator: str):
+    if emulator == "duckstation":
+        return _duckstation_paths()
+    folder_name, executable_name = EMU_EXECUTABLES[emulator]
+    install_dir = os.path.join(paths.EMULATORS_DIR, folder_name)
+    executable = None
+    if os.path.isdir(install_dir):
+        for root, dirs, files in os.walk(install_dir, followlinks=False):
+            dirs[:] = [name for name in dirs if not os.path.islink(os.path.join(root, name))]
+            match = next((name for name in files if name.casefold() == executable_name.casefold()), None)
+            if match:
+                executable = os.path.join(root, match)
+                break
+    return install_dir, executable
+
+
+def _validate_archive_member(name: str, root: str):
+    normalized = name.replace("\\", "/")
+    parts = [part for part in normalized.split("/") if part not in ("", ".")]
+    if (not parts or normalized.startswith("/") or
+            any(part == ".." or ":" in part or any(char in part for char in '<>"|?*') for part in parts)):
+        raise ValueError("Archivio emulatore non valido (percorso non sicuro).")
+    if any(part.rstrip(" .").split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))} for part in parts):
+        raise ValueError("Archivio emulatore non valido (nome file riservato).")
+    target = os.path.realpath(os.path.join(root, *parts))
+    if os.path.commonpath((root, target)) != root:
+        raise ValueError("Archivio emulatore non valido (percorso non sicuro).")
+    return parts
+
+
+def _safe_extract_package(archive_path: str, destination: str, archive_format: str):
+    root = os.path.realpath(destination)
+    total_size = 0
+    if archive_format == "zip":
+        with zipfile.ZipFile(archive_path) as archive:
+            members = archive.infolist()
+            if len(members) > 30000:
+                raise ValueError("Archivio emulatore non valido (troppi file).")
+            for member in members:
+                _validate_archive_member(member.filename, root)
+                mode = (member.external_attr >> 16) & 0o170000
+                if mode == 0o120000:
+                    raise ValueError("Archivio emulatore non valido (collegamento simbolico).")
+                total_size += member.file_size
+                if total_size > EMU_MAX_EXPANDED:
+                    raise ValueError("Archivio emulatore troppo grande una volta estratto.")
+            archive.extractall(destination)
+    elif archive_format == "7z":
+        import py7zr
+        with py7zr.SevenZipFile(archive_path, mode="r", max_extract_size=EMU_MAX_EXPANDED) as archive:
+            members = archive.list()
+            if len(members) > 30000:
+                raise ValueError("Archivio emulatore non valido (troppi file).")
+            for member in members:
+                _validate_archive_member(member.filename, root)
+                if member.is_symlink or not (member.is_file or member.is_directory):
+                    raise ValueError("Archivio emulatore non valido (collegamento o file speciale).")
+                total_size += member.uncompressed
+                if total_size > EMU_MAX_EXPANDED:
+                    raise ValueError("Archivio emulatore troppo grande una volta estratto.")
+            archive.extractall(path=destination)
+    else:
+        raise ValueError("Formato archivio emulatore non supportato.")
+
+
+class _DownloadLinkParser(HTMLParser):
+    def __init__(self, base_url="https://dolphin-emu.org/download/"):
+        super().__init__()
+        self.base_url = base_url
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "a":
+            href = dict(attrs).get("href")
+            if href:
+                self.links.append(urllib.parse.urljoin(self.base_url, href))
+
+
+def _resolve_emulator_package(emulator: str):
+    if emulator in EMU_GITHUB_PACKAGES:
+        repo, asset_pattern = EMU_GITHUB_PACKAGES[emulator]
+        response = requests.get(
+            f"https://api.github.com/repos/{repo}/releases?per_page=20",
+            timeout=(15, 30), headers=EMU_GITHUB_HEADERS,
+        )
+        response.raise_for_status()
+        for release in response.json():
+            asset = next((item for item in release.get("assets", [])
+                          if asset_pattern.fullmatch(str(item.get("name") or ""))), None)
+            if asset:
+                url = str(asset.get("browser_download_url") or "")
+                if not url.startswith(f"https://github.com/{repo}/releases/download/"):
+                    continue
+                digest = str(asset.get("digest") or "").removeprefix("sha256:").lower()
+                if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise ValueError(f"GitHub non ha fornito un checksum SHA-256 per {EMU_EXECUTABLES[emulator][0]}.")
+                return {"url": url, "name": asset["name"], "digest": digest,
+                        "size": int(asset.get("size") or 0), "format": "7z" if str(asset["name"]).lower().endswith(".7z") else "zip"}
+        raise ValueError(f"Non trovo un pacchetto Windows x64 verificabile per {EMU_EXECUTABLES[emulator][0]}.")
+
+    if emulator == "dolphin":
+        response = requests.get("https://dolphin-emu.org/download/", timeout=(15, 30),
+                                headers={"User-Agent": "FEYORA-Launcher"})
+        response.raise_for_status()
+        parser = _DownloadLinkParser()
+        parser.feed(response.text)
+        url = next((link for link in parser.links
+                    if re.fullmatch(r"https://dl\.dolphin-emu\.org/releases/[^/]+/dolphin-[^/]+-x64\.7z", link)), None)
+        if not url:
+            raise ValueError("Non trovo il pacchetto Windows x64 ufficiale di Dolphin.")
+        return {"url": url, "name": url.rsplit("/", 1)[-1], "digest": "", "size": 0, "format": "7z"}
+
+    if emulator == "eden":
+        releases_url = "https://git.eden-emu.dev/eden-emu/eden/releases"
+        response = requests.get(releases_url, timeout=(15, 30), headers={"User-Agent": "FEYORA-Launcher"})
+        response.raise_for_status()
+        parser = _DownloadLinkParser(releases_url)
+        parser.feed(response.text)
+        url = next((link for link in parser.links
+                    if re.fullmatch(r"https://stable\.eden-emu\.dev/v\d+\.\d+\.\d+/Eden-Windows-v\d+\.\d+\.\d+-amd64-msvc-standard\.zip", link)), None)
+        if not url:
+            raise ValueError("Non trovo il pacchetto Windows x64 stabile nella pagina ufficiale di Eden.")
+        return {"url": url, "name": url.rsplit("/", 1)[-1], "digest": "", "size": 0, "format": "zip"}
+
+    if emulator == "retroarch":
+        response = requests.get("https://api.github.com/repos/libretro/RetroArch/releases/latest",
+                                timeout=(15, 30), headers=EMU_GITHUB_HEADERS)
+        response.raise_for_status()
+        version = str(response.json().get("tag_name") or "").removeprefix("v")
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            raise ValueError("Versione ufficiale di RetroArch non valida.")
+        return {"url": f"https://buildbot.libretro.com/stable/{version}/windows/x86_64/RetroArch.7z",
+                "name": f"RetroArch-{version}.7z", "digest": "", "size": 0, "format": "7z"}
+
+    raise ValueError("Download non configurato per questo emulatore.")
+
+
+def _install_emulator(platform: str):
+    spec = EMU_PLATFORMS.get(platform)
+    if not spec:
+        raise ValueError("Piattaforma emulata non supportata.")
+    emulator = spec["emulator"]
+    if emulator == "duckstation":
+        return _install_duckstation()
+
+    with _emu_install_lock:
+        install_dir, executable = _find_installed_executable(emulator)
+        if executable:
+            return install_dir, executable
+        package = _resolve_emulator_package(emulator)
+        parsed_url = urllib.parse.urlparse(package["url"])
+        if parsed_url.scheme != "https" or parsed_url.hostname not in EMU_PACKAGE_HOSTS:
+            raise ValueError("La fonte del download non è tra quelle ufficiali consentite.")
+        if package["size"] > EMU_MAX_ARCHIVE:
+            raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
+
+        os.makedirs(paths.EMULATORS_DIR, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f".{emulator}-", dir=paths.EMULATORS_DIR) as temporary:
+            archive_path = os.path.join(temporary, package["name"])
+            extract_path = os.path.join(temporary, "extracted")
+            response = requests.get(package["url"], stream=True, timeout=(15, 60),
+                                    headers={"User-Agent": "FEYORA-Launcher"})
+            response.raise_for_status()
+            final_host = urllib.parse.urlparse(response.url).hostname
+            if final_host not in EMU_PACKAGE_HOSTS:
+                raise ValueError("Il download è stato reindirizzato a una fonte non consentita.")
+            content_length = response.headers.get("Content-Length")
+            if content_length and int(content_length) > EMU_MAX_ARCHIVE:
+                raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
+            downloaded = 0
+            digest = hashlib.sha256()
+            with response, open(archive_path, "wb") as output:
+                for chunk in response.iter_content(chunk_size=1024 * 512):
+                    if not chunk:
+                        continue
+                    downloaded += len(chunk)
+                    if downloaded > EMU_MAX_ARCHIVE:
+                        raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
+                    digest.update(chunk)
+                    output.write(chunk)
+            if package["digest"] and digest.hexdigest() != package["digest"]:
+                raise ValueError("Il checksum del pacchetto emulatore non corrisponde: download annullato.")
+
+            os.makedirs(extract_path, exist_ok=True)
+            _safe_extract_package(archive_path, extract_path, package["format"])
+            executable_name = EMU_EXECUTABLES[emulator][1]
+            if not any(filename.casefold() == executable_name.casefold()
+                       for _root, _dirs, files in os.walk(extract_path) for filename in files):
+                raise ValueError(f"Il pacchetto ufficiale non contiene {executable_name}.")
+            if os.path.exists(install_dir):
+                raise RuntimeError(f"La cartella {EMU_EXECUTABLES[emulator][0]} esiste già ma l'eseguibile non è stato trovato.")
+            os.replace(extract_path, install_dir)
+
+        install_dir, executable = _find_installed_executable(emulator)
+        if not executable:
+            raise RuntimeError(f"Installazione {EMU_EXECUTABLES[emulator][0]} incompleta.")
+        _integrate_staged_emulator_files(emulator, os.path.dirname(executable))
+        return install_dir, executable
+
+
+@app.get("/api/emu/status")
+def emulator_status(platform: str = "ps1"):
+    spec = EMU_PLATFORMS.get(platform)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    data = load_data()
+    settings = _settings_with_defaults(data)
+    config = (settings.get("emulation") or {}).get(platform) or {}
+    install_dir, executable = _emulator_paths(platform)
+    return {
+        "platform": platform,
+        "platform_name": spec["name"],
+        "emulator": config.get("emulator", spec["emulator"]),
+        "installed": bool(executable),
+        "install_dir": install_dir,
+        "manual_setup": EMU_MANUAL_SETUP.get(platform, ""),
+        "games_dir": config.get("games_dir", ""),
+        "core": config.get("core", ""),
+        "cores": _retroarch_cores() if platform == "retroarch" else [],
+    }
+
+
+@app.get("/api/emu/games")
+def emulator_games(platform: str = "ps1"):
+    spec = EMU_PLATFORMS.get(platform)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    data = load_data()
+    settings = _settings_with_defaults(data)
+    config = (settings.get("emulation") or {}).get(platform) or {}
+    configured_games_dir = str(config.get("games_dir") or "").strip()
+    games_dir = os.path.realpath(configured_games_dir) if configured_games_dir else ""
+    selected_core = _retroarch_selected_core(data) if platform == "retroarch" else None
+    supported = set(selected_core["extensions"]) if selected_core else spec["extensions"]
+    games = []
+    custom_covers = data.get("custom_covers", {})
+    custom_backgrounds = data.get("custom_backgrounds", {})
+    sgdb_cache = data.get("sgdb_cache", {})
+    if games_dir and os.path.isdir(games_dir):
+        try:
+            for root, dirs, filenames in os.walk(games_dir, followlinks=False):
+                dirs[:] = [name for name in dirs if not os.path.islink(os.path.join(root, name))]
+                for filename in filenames:
+                    path = os.path.join(root, filename)
+                    if os.path.islink(path) or os.path.splitext(filename)[1].lower() not in supported:
+                        continue
+                    game_id = os.path.normcase(os.path.realpath(path))
+                    cache = sgdb_cache.get(game_id) or {}
+                    games.append({
+                        "id": game_id,
+                        "name": os.path.splitext(filename)[0],
+                        "source": "Emulator",
+                        "category": "emu",
+                        "platform": platform,
+                        "platform_label": spec["label"],
+                        "install_path": games_dir,
+                        "poster_url": custom_covers.get(game_id) or cache.get("cover"),
+                        "banner_url": custom_backgrounds.get(game_id) or cache.get("background"),
+                        "is_custom_cover": bool(custom_covers.get(game_id)),
+                        "is_custom_background": bool(custom_backgrounds.get(game_id)),
+                        "sgdb_done": bool(cache),
+                        "art_style": "waves",
+                        "palette": ["#252044", "#44335f", "#dc9a57", "#f4d49b"],
+                        "cover_position": data.get("cover_positions", {}).get(game_id, {"x": 50, "y": 25}),
+                    })
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Impossibile leggere la cartella giochi: {exc}")
+    games.sort(key=lambda game: game["name"].casefold())
+    return {"games": games, "games_dir": games_dir, "platform": platform,
+            "core": selected_core["id"] if selected_core else ""}
+
+
+@app.get("/api/emu/all-games")
+def emulator_all_games():
+    """Return every configured emulator game in one shared library."""
+    games = []
+    for platform in EMU_PLATFORMS:
+        result = emulator_games(platform)
+        games.extend(result["games"])
+    games.sort(key=lambda game: (game["name"].casefold(), game["platform_label"].casefold()))
+    return {"games": games, "platforms": list(EMU_PLATFORMS)}
+
+
+@app.post("/api/emu/launch")
+def emulator_launch(payload: Dict[str, Any] = Body(...)):
+    platform = str(payload.get("platform") or "ps1")
+    spec = EMU_PLATFORMS.get(platform)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    game_path = os.path.realpath(str(payload.get("path") or ""))
+    data = load_data()
+    settings = _settings_with_defaults(data)
+    config = (settings.get("emulation") or {}).get(platform) or {}
+    configured_games_dir = str(config.get("games_dir") or "").strip()
+    games_dir = os.path.realpath(configured_games_dir) if configured_games_dir else ""
+    install_dir, executable = _emulator_paths(platform)
+    if not games_dir or not os.path.isdir(games_dir):
+        raise HTTPException(status_code=400, detail="Seleziona prima la cartella dei giochi PS1.")
+    if not executable and platform == "retroarch":
+        raise HTTPException(status_code=400, detail=f"RetroArch non trovato in {install_dir}.")
+    if not executable:
+        raise HTTPException(status_code=400, detail="DuckStation non è installato.")
+    try:
+        inside_games_folder = os.path.commonpath((games_dir, game_path)) == games_dir
+    except ValueError:
+        inside_games_folder = False
+    if not inside_games_folder or not os.path.isfile(game_path):
+        raise HTTPException(status_code=400, detail="Il gioco selezionato non appartiene alla cartella PS1 configurata.")
+    launch_core = _retroarch_selected_core(data) if spec["emulator"] == "retroarch" else None
+    if spec["emulator"] == "retroarch" and not launch_core:
+        raise HTTPException(status_code=400, detail="Scegli un core RetroArch installato e compatibile.")
+    supported_extensions = set(launch_core["extensions"]) if launch_core else spec["extensions"]
+    if os.path.splitext(game_path)[1].lower() not in supported_extensions:
+        raise HTTPException(status_code=400, detail=f"Formato {spec['label']} non supportato.")
+    try:
+        emulator = spec["emulator"]
+        if emulator == "retroarch":
+            core = launch_core
+            if not core:
+                raise HTTPException(status_code=400, detail="Scegli un core RetroArch installato e compatibile.")
+            args = [executable, "-L", core["path"], "--fullscreen", game_path]
+        elif emulator == "duckstation":
+            args = [executable, "-fullscreen", "--", game_path]
+        elif emulator == "pcsx2":
+            args = [executable, "-fullscreen", "-batch", "--", game_path]
+        elif emulator == "ppsspp":
+            args = [executable, "--fullscreen", game_path]
+        elif emulator == "dolphin":
+            args = [executable, f"--exec={game_path}", "--config=Dolphin.Display.Fullscreen=True"]
+        elif emulator == "cemu":
+            args = [executable, "-f", "-g", game_path]
+        elif emulator == "eden":
+            args = [executable, "-f", "-g", game_path]
+        else:
+            args = [executable, "--fullscreen", game_path]
+        subprocess.Popen(args, cwd=install_dir, shell=False)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Avvio del gioco non riuscito: {exc}")
+    return {"status": "launched", "name": os.path.splitext(os.path.basename(game_path))[0]}
+
+
+@app.post("/api/emu/select")
+def emulator_select(payload: Dict[str, Any] = Body(...)):
+    platform = str(payload.get("platform") or "ps1")
+    spec = EMU_PLATFORMS.get(platform)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    emulator = str(payload.get("emulator") or spec["emulator"])
+    if emulator != spec["emulator"]:
+        raise HTTPException(status_code=400, detail="Emulatore non disponibile per questa piattaforma.")
+    data = load_data()
+    platform_config = data.setdefault("settings", {}).setdefault("emulation", {}).setdefault(platform, {})
+    platform_config["emulator"] = emulator
+    if platform == "retroarch" and "core" in payload:
+        core_id = str(payload.get("core") or "")
+        if core_id and not any(core["id"] == core_id for core in _retroarch_cores()):
+            raise HTTPException(status_code=400, detail="Core RetroArch non disponibile.")
+        platform_config["core"] = core_id
+    save_data(data)
+    return {"ok": True, "platform": platform, "emulator": emulator,
+            "core": platform_config.get("core", "")}
+
+
+@app.post("/api/emu/games-folder")
+def emulator_games_folder(payload: Optional[Dict[str, Any]] = None):
+    payload = payload or {}
+    platform = str(payload.get("platform") or "ps1")
+    if platform not in EMU_PLATFORMS:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    folder = str(payload.get("folder") or "").strip()
+    if not folder:
+        raise HTTPException(status_code=400, detail="Seleziona una cartella giochi.")
+    folder = os.path.realpath(folder)
+    if not os.path.isdir(folder):
+        raise HTTPException(status_code=400, detail="La cartella selezionata non è valida.")
+    data = load_data()
+    platform_config = data.setdefault("settings", {}).setdefault("emulation", {}).setdefault(platform, {})
+    platform_config["games_dir"] = folder
+    save_data(data)
+    return {"status": "ok", "platform": platform, "games_dir": folder}
+
+
+@app.get("/api/emu/directories")
+def emulator_directories(path: Optional[str] = Query(default=None)):
+    """List directories only for FEYORA's local, gamepad-driven folder picker."""
+    entries = []
+    if not path:
+        candidates = []
+        home = os.path.expanduser("~")
+        for label, candidate in (("Desktop", os.path.join(home, "Desktop")),
+                                 ("Documenti", os.path.join(home, "Documents")),
+                                 ("Download", os.path.join(home, "Downloads"))):
+            if os.path.isdir(candidate):
+                candidates.append((label, os.path.realpath(candidate)))
+        if os.name == "nt":
+            for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                candidate = f"{letter}:\\"
+                if os.path.isdir(candidate):
+                    candidates.append((f"Unità {letter}:", candidate))
+        else:
+            candidates.append(("File system", os.path.abspath(os.sep)))
+        seen = set()
+        for label, candidate in candidates:
+            key = os.path.normcase(candidate)
+            if key not in seen:
+                seen.add(key)
+                entries.append({"name": label, "path": candidate})
+        return {"current": "", "parent": "", "entries": entries}
+
+    current = os.path.realpath(os.path.abspath(os.path.expanduser(path.strip())))
+    if not os.path.isdir(current):
+        raise HTTPException(status_code=400, detail="La cartella non esiste o non è accessibile.")
+    parent = os.path.dirname(current)
+    if os.path.normcase(parent) == os.path.normcase(current):
+        parent = ""
+    try:
+        with os.scandir(current) as children:
+            for child in children:
+                try:
+                    if child.is_dir(follow_symlinks=False):
+                        entries.append({"name": child.name, "path": child.path})
+                except OSError:
+                    continue
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail=f"Impossibile leggere la cartella: {exc}")
+    entries.sort(key=lambda item: item["name"].casefold())
+    return {"current": current, "parent": parent, "entries": entries}
+
+
+@app.post("/api/emu/install")
+def emulator_install(payload: Optional[Dict[str, Any]] = None):
+    payload = payload or {}
+    platform = str(payload.get("platform") or "ps1")
+    if platform not in EMU_PLATFORMS:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    try:
+        install_dir, executable = _install_emulator(platform)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Download {EMU_PLATFORMS[platform]['emulator']} non riuscito: {exc}")
+    except (ValueError, zipfile.BadZipFile) as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Installazione {EMU_PLATFORMS[platform]['emulator']} non riuscita: {exc}")
+    return {"ok": True, "platform": platform, "emulator": EMU_PLATFORMS[platform]["emulator"],
+            "installed": True, "install_dir": install_dir, "executable": executable}
+
+
 # Steam owned games are held only in memory; credentials remain in FEYORA's local settings.
 _steam_library_cache = {"at": 0, "steam_id": "", "games": []}
 _steam_setup_lock = threading.RLock()
@@ -412,6 +1209,7 @@ def _steam_pair_origin_allowed(origin, pair, *, method="", path=""):
     return path in {
         f"/epic/start/{pair.get('token', '')}",
         f"/epic/submit/{pair.get('token', '')}",
+        f"/emu/upload/{pair.get('token', '')}",
     }
 
 
@@ -455,7 +1253,7 @@ async def steam_pair_guard(request: Request, call_next):
     response.headers["Pragma"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
     return response
 
 
@@ -528,7 +1326,89 @@ a:active,button:not(:disabled):active {{ transform: scale(.985); }}
 <article class="store"><div class="store-head"><h2>Steam</h2><span class="state-pill {'connected' if steam_connected else 'pending' if steam_verified else ''}">{steam_state}</span></div><p>{tr("Collega il tuo account Steam e abilita la libreria.", "Connect your Steam account and enable its library.")}</p>{steam_action}</article>
 <article class="store"><div class="store-head"><h2>Epic Games</h2><span class="state-pill {'connected' if epic_connected else ''}">{epic_state}</span></div><p>{epic_status}</p>{epic_action}</article>
 <article class="store"><div class="store-head"><h2>Xbox</h2><span class="state-pill">{tr("Non connesso", "Not connected")}</span></div><p>{xbox_status}</p><button type="button" disabled>{tr("Connetti a Xbox", "Connect to Xbox")}</button></article>
-</section>{key_form}<p class="footnote">{tr("Puoi chiudere questa pagina dopo aver completato la configurazione.", "You can close this page after completing setup.")}</p></main></body></html>"""
+</section>{key_form}{_helper_system_files_panel(token, language)}<p class="footnote">{tr("Puoi chiudere questa pagina dopo aver completato la configurazione.", "You can close this page after completing setup.")}</p></main></body></html>"""
+
+
+@steam_pair_app.post("/emu/upload/{token}")
+async def helper_upload_system_file(token: str, request: Request):
+    if not _steam_pair_is_current(token):
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta. Genera un nuovo QR da FEYORA.")
+    kind = request.query_params.get("kind", "")
+    spec = EMU_HELPER_FILES.get(kind)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Tipo di file non supportato.")
+    filename = request.query_params.get("filename", "")
+    safe_name = os.path.basename(filename.replace("\\", "/"))
+    extension = os.path.splitext(safe_name)[1].lower()
+    if (not safe_name or safe_name in (".", "..") or len(safe_name) > 100
+            or not re.fullmatch(r"[A-Za-z0-9._ -]+", safe_name)
+            or extension not in spec["ext"]):
+        raise HTTPException(status_code=400, detail="Nome o formato del file non valido.")
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > spec["limit"]:
+                raise HTTPException(status_code=413, detail="Il file supera il limite consentito.")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Dimensione del file non valida.")
+
+    target_name = spec["filename"] or safe_name
+    target_dir = os.path.realpath(os.path.join(paths.EMULATORS_DIR, "system-files", spec["folder"]))
+    root = os.path.realpath(os.path.join(paths.EMULATORS_DIR, "system-files"))
+    if os.path.commonpath((root, target_dir)) != root:
+        raise HTTPException(status_code=400, detail="Percorso di destinazione non valido.")
+    os.makedirs(target_dir, exist_ok=True)
+    target_path = os.path.join(target_dir, target_name)
+    temporary_fd, temporary_path = tempfile.mkstemp(prefix=".helper-upload-", dir=target_dir)
+    total = 0
+    try:
+        with os.fdopen(temporary_fd, "wb") as output:
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > spec["limit"]:
+                    raise HTTPException(status_code=413, detail="Il file supera il limite consentito.")
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        if total == 0:
+            raise HTTPException(status_code=400, detail="Il file selezionato è vuoto.")
+        os.replace(temporary_path, target_path)
+    except Exception:
+        try:
+            os.remove(temporary_path)
+        except OSError:
+            pass
+        raise
+    emulator_for_kind = {
+        "duckstation_bios": "duckstation", "pcsx2_bios": "pcsx2", "cemu_keys": "cemu",
+    }.get(kind)
+    integrated = False
+    if emulator_for_kind:
+        _install_dir, executable = _find_installed_executable(emulator_for_kind)
+        if executable:
+            executable_dir = os.path.dirname(executable)
+            _integrate_staged_emulator_files(emulator_for_kind, executable_dir)
+            if emulator_for_kind == "duckstation":
+                target_path = os.path.join(executable_dir, "bios", target_name)
+            elif emulator_for_kind == "pcsx2":
+                target_path = os.path.join(executable_dir, "bios", target_name)
+            else:
+                target_path = os.path.join(executable_dir, "keys.txt")
+            integrated = True
+    language = request.headers.get("accept-language", "it")
+    if str(language).lower().startswith("it"):
+        message = "File copiato nella cartella dell’emulatore." if integrated else "File ricevuto da FEYORA; verrà copiato nella cartella dell’emulatore quando lo installerai."
+        if kind == "rpcs3_firmware":
+            message = "Firmware ricevuto. RPCS3 richiede ancora l’installazione manuale dal suo menu File."
+        elif kind == "pcsx2_bios":
+            message += " Al primo avvio seleziona il BIOS rilevato nella procedura guidata."
+    else:
+        message = "File copied to the emulator folder." if integrated else "File received by FEYORA; it will be copied when you install the emulator."
+        if kind == "rpcs3_firmware":
+            message = "Firmware received. RPCS3 still requires manual installation from its File menu."
+        elif kind == "pcsx2_bios":
+            message += " Select the detected BIOS in the first-run wizard."
+    return {"ok": True, "message": message, "path": target_path, "size": total, "integrated": integrated}
 
 
 def _steam_connect_page(token, language="it", message=""):
@@ -888,15 +1768,10 @@ def epic_library_install(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=403, detail="Il gioco non risulta nella libreria Epic collegata.")
     if not scanner._detect_epic_exe():
         raise HTTPException(status_code=400, detail="Epic Games Launcher non risulta installato su questo PC.")
-    namespace = str(game.get("namespace") or "").strip()
-    catalog_item_id = str(game.get("catalog_item_id") or "").strip()
-    if not namespace or not catalog_item_id:
-        raise HTTPException(status_code=502, detail="Epic non ha restituito gli identificativi necessari per installare questo gioco.")
-    # Epic's documented URI expects namespace:sandbox + catalog item + artifact ID,
-    # with the separators URL-encoded. appName is the artifact ID from its library API.
-    product_id = urllib.parse.quote(f"{namespace}:{catalog_item_id}:{app_name}", safe="")
+    # Playnite uses the app/artifact ID and action=install for installation.
+    # The namespace:catalogItemId:appName tuple is for launching an installed game.
     try:
-        _open_uri(f"com.epicgames.launcher://apps/{product_id}?action=installer")
+        _open_uri(f"com.epicgames.launcher://apps/{app_name}?action=install")
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Impossibile aprire Epic Games Launcher: {exc}")
     return {"ok": True}
@@ -993,6 +1868,8 @@ def get_game_cover_options(id: str = Query(...)):
         if g["id"] == id:
             target_game = g
             break
+    if not target_game:
+        target_game = _emulator_game_by_id(data, id)
             
     if not target_game:
         raise HTTPException(status_code=404, detail="Game not found")
@@ -1139,6 +2016,10 @@ def reset_game_cover(payload: Dict[str, Any] = Body(...)):
         if g["id"] == game_id:
             default_cover = g.get("poster_url")
             break
+    if default_cover is None:
+        emu_game = _emulator_game_by_id(data, game_id)
+        if emu_game:
+            default_cover = (data.get("sgdb_cache", {}).get(game_id) or {}).get("cover")
 
     return {"status": "ok", "id": game_id, "default_cover": default_cover}
 
@@ -1156,6 +2037,10 @@ def reset_game_background(payload: Dict[str, Any] = Body(...)):
         if g["id"] == game_id:
             default_background = g.get("banner_url")
             break
+    if default_background is None:
+        emu_game = _emulator_game_by_id(data, game_id)
+        if emu_game:
+            default_background = (data.get("sgdb_cache", {}).get(game_id) or {}).get("background")
     return {"status": "ok", "id": game_id, "default_background": default_background}
 
 @app.post("/api/game/cover/browse")
@@ -1466,6 +2351,8 @@ def sgdb_art(id: str = Query(...), force: bool = False):
     if cache_complete and not force and time.time() - hit.get("ts", 0) < 7 * 86400:
         return {"enabled": True, **hit}
     game = next((g for g in cached_games + data.get("custom_games", []) if g["id"] == id), None)
+    if not game:
+        game = _emulator_game_by_id(data, id)
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
     try:

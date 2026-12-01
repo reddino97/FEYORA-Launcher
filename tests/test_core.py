@@ -1,11 +1,13 @@
 import os
+import io
 import tempfile
 import threading
 import time
 import unittest
 import asyncio
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import scanner
 import epic_account
@@ -106,6 +108,8 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertTrue(server._steam_pair_origin_allowed(
             "https://unusual-browser-origin.invalid", pair,
             method="POST", path="/epic/submit/token"))
+        self.assertTrue(server._steam_pair_origin_allowed(
+            "null", pair, method="POST", path="/emu/upload/token"))
         self.assertFalse(server._steam_pair_origin_allowed(
             "null", pair, method="POST", path="/epic/submit/another-token"))
         self.assertFalse(server._steam_pair_origin_allowed(
@@ -160,6 +164,56 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertIn("Collega Epic Games", page)
         self.assertIn("Connetti a Xbox", page)
         self.assertIn("disabled", page)
+        self.assertIn("File di sistema per gli emulatori", page)
+        self.assertIn("/emu/upload/test-token?", page)
+        self.assertIn("rpcs3_firmware", page)
+
+    def test_helper_system_file_upload_stages_only_allowlisted_file_types(self):
+        from starlette.requests import Request
+        pair = {"expires": time.time() + 60, "token": "test-token"}
+        payload = b"test-bios-content"
+
+        async def receive():
+            return {"type": "http.request", "body": payload, "more_body": False}
+
+        request = Request({"type": "http", "method": "POST", "path": "/emu/upload/test-token",
+                           "query_string": b"kind=duckstation_bios&filename=system.bin",
+                           "headers": [(b"content-length", str(len(payload)).encode()),
+                                       (b"accept-language", b"it-IT,it;q=0.9")]}, receive)
+        with tempfile.TemporaryDirectory() as temp_dir, \
+             patch.object(server, "_steam_pair_is_current", return_value=pair), \
+             patch.object(server.paths, "EMULATORS_DIR", temp_dir):
+            result = asyncio.run(server.helper_upload_system_file("test-token", request))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["size"], len(payload))
+            with open(result["path"], "rb") as received:
+                self.assertEqual(received.read(), payload)
+            self.assertTrue(result["path"].endswith(os.path.join("DuckStation", "bios", "system.bin")))
+
+    def test_helper_system_file_upload_rejects_bad_extension(self):
+        from starlette.requests import Request
+        pair = {"expires": time.time() + 60, "token": "test-token"}
+        request = Request({"type": "http", "method": "POST", "path": "/emu/upload/test-token",
+                           "query_string": b"kind=pcsx2_bios&filename=payload.zip"})
+        with patch.object(server, "_steam_pair_is_current", return_value=pair):
+            with self.assertRaises(server.HTTPException) as error:
+                asyncio.run(server.helper_upload_system_file("test-token", request))
+        self.assertEqual(error.exception.status_code, 400)
+
+    def test_staged_duckstation_bios_uses_portable_emulator_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            emulator_root = os.path.join(temp_dir, "emulators")
+            executable_dir = os.path.join(emulator_root, "DuckStation")
+            source_dir = os.path.join(emulator_root, "system-files", "DuckStation", "bios")
+            os.makedirs(executable_dir)
+            os.makedirs(source_dir)
+            with open(os.path.join(source_dir, "system.bin"), "wb") as bios_file:
+                bios_file.write(b"bios")
+            with patch.object(server.paths, "EMULATORS_DIR", emulator_root):
+                server._integrate_staged_emulator_files("duckstation", executable_dir)
+            self.assertTrue(os.path.isfile(os.path.join(executable_dir, "portable.txt")))
+            with open(os.path.join(executable_dir, "bios", "system.bin"), "rb") as bios_file:
+                self.assertEqual(bios_file.read(), b"bios")
 
     def test_epic_helper_start_shows_official_login_and_code_form(self):
         from starlette.requests import Request
@@ -263,8 +317,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertEqual(result["owned_total"], 2)
 
     def test_epic_install_only_opens_owned_game(self):
-        owned = [{"appid": "GameName", "namespace": "namespace-id",
-                  "catalog_item_id": "catalog-id"}]
+        owned = [{"appid": "GameName"}]
         with patch.object(server.epic_account, "get_owned_games", return_value=owned), \
              patch.object(scanner, "_detect_epic_exe", return_value=r"C:\Epic\EpicGamesLauncher.exe"), \
              patch.object(server, "_open_uri") as open_uri:
@@ -272,7 +325,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
 
         self.assertTrue(result["ok"])
         open_uri.assert_called_once_with(
-            "com.epicgames.launcher://apps/namespace-id%3Acatalog-id%3AGameName?action=installer")
+            "com.epicgames.launcher://apps/GameName?action=install")
 
     def test_epic_install_rejects_unowned_game(self):
         with patch.object(server.epic_account, "get_owned_games", return_value=[]), \
@@ -316,6 +369,333 @@ class SteamOwnedLibraryTests(unittest.TestCase):
                 server.steam_library_install({"appid": "42"})
 
         self.assertEqual(raised.exception.status_code, 403)
+
+    def test_emu_select_persists_only_supported_emulator(self):
+        data = {"settings": {}}
+        with patch.object(server, "load_data", return_value=data), patch.object(server, "save_data"):
+            result = server.emulator_select({"emulator": "duckstation"})
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(data["settings"]["emulation"]["ps1"]["emulator"], "duckstation")
+        with self.assertRaises(server.HTTPException) as raised:
+            server.emulator_select({"emulator": "untrusted-exe"})
+        self.assertEqual(raised.exception.status_code, 400)
+
+    def test_emu_folder_picker_persists_selected_existing_directory(self):
+        data = {"settings": {}}
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(server, "load_data", return_value=data), patch.object(server, "save_data"):
+            result = server.emulator_games_folder({"platform": "ps1", "folder": folder})
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(data["settings"]["emulation"]["ps1"]["games_dir"], os.path.realpath(folder))
+
+    def test_emu_directory_picker_lists_directories_without_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            child = os.path.join(folder, "Giochi")
+            os.mkdir(child)
+            with open(os.path.join(folder, "non-mostrare.txt"), "w", encoding="utf-8") as item:
+                item.write("file")
+
+            result = server.emulator_directories(folder)
+
+        self.assertEqual([entry["name"] for entry in result["entries"]], ["Giochi"])
+        self.assertEqual(result["entries"][0]["path"], child)
+
+    def test_emu_library_lists_only_supported_disc_images(self):
+        with tempfile.TemporaryDirectory() as folder:
+            nested = os.path.join(folder, "Ridge Racer")
+            os.mkdir(nested)
+            for path in (os.path.join(folder, "Gran Turismo.cue"), os.path.join(nested, "Ridge Racer.chd"),
+                         os.path.join(folder, "track.bin"), os.path.join(folder, "notes.txt")):
+                with open(path, "wb") as game_file:
+                    game_file.write(b"test")
+            data = {"settings": {"emulation": {"ps1": {"games_dir": folder}}}}
+            with patch.object(server, "load_data", return_value=data):
+                result = server.emulator_games()
+
+        self.assertEqual([game["name"] for game in result["games"]], ["Gran Turismo", "Ridge Racer"])
+
+    def test_emu_library_scans_platform_specific_formats(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("game.iso", "game.cso", "notes.txt"):
+                with open(os.path.join(folder, name), "wb") as game_file:
+                    game_file.write(b"test")
+            data = {"settings": {"emulation": {"psp": {"games_dir": folder}}}}
+            with patch.object(server, "load_data", return_value=data):
+                result = server.emulator_games("psp")
+
+        self.assertEqual(result["platform"], "psp")
+        self.assertEqual({game["name"] for game in result["games"]}, {"game"})
+        self.assertEqual(result["games"][0]["platform_label"], "PSP")
+
+    def test_eden_switch_library_and_fullscreen_launch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game_path = os.path.join(folder, "homebrew.nsp")
+            with open(game_path, "wb") as game_file:
+                game_file.write(b"test")
+            exe = os.path.join(folder, "eden.exe")
+            data = {"settings": {"emulation": {"switch": {"games_dir": folder}}}}
+            with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "_emulator_paths", return_value=(folder, exe)), \
+                 patch.object(server.subprocess, "Popen") as launch:
+                library = server.emulator_games("switch")
+                result = server.emulator_launch({"path": game_path, "platform": "switch"})
+
+        self.assertEqual([game["name"] for game in library["games"]], ["homebrew"])
+        self.assertEqual(result["status"], "launched")
+        launch.assert_called_once_with([exe, "-f", "-g", os.path.realpath(game_path)], cwd=folder, shell=False)
+
+    def test_eden_resolves_only_official_stable_windows_x64_asset(self):
+        response = MagicMock()
+        response.text = '<a href="https://stable.eden-emu.dev/v0.2.1/Eden-Windows-v0.2.1-amd64-msvc-standard.zip">Windows x64</a>'
+        with patch.object(server.requests, "get", return_value=response):
+            package = server._resolve_emulator_package("eden")
+
+        self.assertEqual(package["url"], response.text.split('href="')[1].split('"')[0])
+        self.assertEqual(package["format"], "zip")
+
+    def test_emu_all_games_combines_platform_libraries_in_one_sorted_collection(self):
+        fixtures = [
+            {"games": [{"name": "Zelda", "platform": "wii", "platform_label": "Wii"}]},
+            {"games": [{"name": "Asteroids", "platform": "ps1", "platform_label": "PS1"}]},
+        ]
+        with patch.object(server, "emulator_games", side_effect=fixtures + [{"games": []}] * (len(server.EMU_PLATFORMS) - len(fixtures))) as scan:
+            result = server.emulator_all_games()
+
+        self.assertEqual([game["name"] for game in result["games"]], ["Asteroids", "Zelda"])
+        self.assertEqual([game["platform"] for game in result["games"]], ["ps1", "wii"])
+        self.assertEqual(result["platforms"], list(server.EMU_PLATFORMS))
+        self.assertEqual(scan.call_count, len(server.EMU_PLATFORMS))
+
+    def test_steamgriddb_art_lookup_accepts_a_game_from_the_emu_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game_path = os.path.join(folder, "Gran Turismo.cue")
+            with open(game_path, "wb") as game_file:
+                game_file.write(b"test")
+            game_id = os.path.normcase(os.path.realpath(game_path))
+            data = {"settings": {"sgdb_key": "test-key", "emulation": {"ps1": {"games_dir": folder}}}}
+            art = {"gid": "123", "cover": "https://img.test/cover.jpg", "background": "https://img.test/bg.jpg"}
+            with patch.object(server, "load_data", return_value=data), patch.object(server, "save_data"), \
+                 patch.object(server.sgdb, "art_for", return_value=art) as lookup:
+                result = server.sgdb_art(game_id)
+
+        lookup.assert_called_once_with("test-key", "Gran Turismo", None)
+        self.assertEqual(result["cover"], art["cover"])
+        self.assertEqual(data["sgdb_cache"][game_id]["background"], art["background"])
+
+    def test_emu_artwork_editor_loads_steamgriddb_suggestions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game_path = os.path.join(folder, "Gran Turismo.chd")
+            with open(game_path, "wb") as game_file:
+                game_file.write(b"test")
+            game_id = os.path.normcase(os.path.realpath(game_path))
+            data = {
+                "settings": {"sgdb_key": "test-key", "emulation": {"ps1": {"games_dir": folder}}},
+                "sgdb_cache": {game_id: {"gid": "123", "cover": "https://img.test/cover.jpg",
+                                          "background": "https://img.test/bg.jpg"}},
+            }
+            response = MagicMock(ok=False)
+            with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server.requests, "get", return_value=response), \
+                 patch.object(server.sgdb, "covers", return_value=[{"url": "https://img.test/cover.jpg"}]), \
+                 patch.object(server.sgdb, "backgrounds", return_value=[{"url": "https://img.test/bg.jpg"}]):
+                result = server.get_game_cover_options(game_id)
+
+        self.assertEqual(result["suggestions"][0]["url"], "https://img.test/cover.jpg")
+        self.assertEqual(result["background_suggestions"][0]["url"], "https://img.test/bg.jpg")
+
+    def test_emu_launch_rejects_paths_outside_selected_library(self):
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as outside:
+            games_dir = os.path.join(folder, "games")
+            os.mkdir(games_dir)
+            game_path = os.path.join(outside, "game.chd")
+            with open(game_path, "wb") as game_file:
+                game_file.write(b"test")
+            exe = os.path.join(folder, "duckstation.exe")
+            data = {"settings": {"emulation": {"ps1": {"games_dir": games_dir}}}}
+            with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "_duckstation_paths", return_value=(folder, exe)), \
+                 patch.object(server.subprocess, "Popen") as launch:
+                with self.assertRaises(server.HTTPException) as raised:
+                    server.emulator_launch({"path": game_path})
+
+        self.assertEqual(raised.exception.status_code, 400)
+        launch.assert_not_called()
+
+    def test_emu_launch_starts_duckstation_fullscreen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            games_dir = os.path.join(folder, "games")
+            os.mkdir(games_dir)
+            game_path = os.path.join(games_dir, "game.chd")
+            with open(game_path, "wb") as game_file:
+                game_file.write(b"test")
+            exe = os.path.join(folder, "duckstation.exe")
+            data = {"settings": {"emulation": {"ps1": {"games_dir": games_dir}}}}
+            with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "_duckstation_paths", return_value=(folder, exe)), \
+                 patch.object(server.subprocess, "Popen") as launch:
+                result = server.emulator_launch({"path": game_path})
+
+        launch.assert_called_once_with(
+            [exe, "-fullscreen", "--", os.path.realpath(game_path)], cwd=folder, shell=False)
+        self.assertEqual(result["status"], "launched")
+
+    def test_emu_launch_starts_pcsx2_fullscreen_with_iso_argument(self):
+        with tempfile.TemporaryDirectory() as folder:
+            game_path = os.path.join(folder, "game.iso")
+            with open(game_path, "wb") as game_file:
+                game_file.write(b"test")
+            exe = os.path.join(folder, "pcsx2-qt.exe")
+            data = {"settings": {"emulation": {"ps2": {"games_dir": folder}}}}
+            with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "_emulator_paths", return_value=(folder, exe)), \
+                 patch.object(server.subprocess, "Popen") as launch:
+                server.emulator_launch({"path": game_path, "platform": "ps2"})
+
+        launch.assert_called_once_with(
+            [exe, "-fullscreen", "-batch", "--", os.path.realpath(game_path)], cwd=folder, shell=False)
+
+    def test_retroarch_core_scans_rom_formats_and_launches_with_selected_core(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            install_dir = os.path.join(temp_dir, "RetroArch")
+            core_dir = os.path.join(install_dir, "cores")
+            info_dir = os.path.join(install_dir, "info")
+            games_dir = os.path.join(temp_dir, "roms")
+            os.mkdir(install_dir)
+            for directory in (core_dir, info_dir, games_dir):
+                os.mkdir(directory)
+            exe = os.path.join(install_dir, "retroarch.exe")
+            core_name = "snes9x_libretro.dll"
+            core_path = os.path.join(core_dir, core_name)
+            with open(exe, "wb") as file:
+                file.write(b"exe")
+            with open(core_path, "wb") as file:
+                file.write(b"core")
+            with open(os.path.join(info_dir, "snes9x_libretro.info"), "w", encoding="utf-8") as file:
+                file.write('corename = "Snes9x Test"\nsupported_extensions = "sfc|smc"\n')
+            rom_path = os.path.join(games_dir, "game.sfc")
+            with open(rom_path, "wb") as file:
+                file.write(b"rom")
+            with open(os.path.join(games_dir, "notes.txt"), "wb") as file:
+                file.write(b"not a rom")
+            data = {"settings": {"emulation": {"retroarch": {
+                "games_dir": games_dir, "core": core_name,
+            }}}}
+            with patch.object(server.paths, "EMULATORS_DIR", temp_dir), \
+                 patch.object(server, "load_data", return_value=data), \
+                 patch.object(server.subprocess, "Popen") as launch:
+                status = server.emulator_status("retroarch")
+                library = server.emulator_games("retroarch")
+                result = server.emulator_launch({"path": rom_path, "platform": "retroarch"})
+
+        self.assertTrue(status["installed"])
+        self.assertEqual(status["cores"][0]["name"], "Snes9x Test")
+        self.assertEqual([game["name"] for game in library["games"]], ["game"])
+        self.assertEqual(result["status"], "launched")
+        launch.assert_called_once_with(
+            [exe, "-L", core_path, "--fullscreen", os.path.realpath(rom_path)],
+            cwd=install_dir, shell=False)
+
+    def test_emu_archive_extraction_accepts_official_exe_and_rejects_traversal(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            valid_zip = os.path.join(temp_dir, "valid.zip")
+            with zipfile.ZipFile(valid_zip, "w") as archive:
+                archive.writestr("DuckStation/duckstation-qt-x64-ReleaseLTCG.exe", b"exe")
+            extract_dir = os.path.join(temp_dir, "valid")
+            server._safe_extract_emulator(valid_zip, extract_dir)
+            self.assertTrue(os.path.isfile(os.path.join(
+                extract_dir, "DuckStation", "duckstation-qt-x64-ReleaseLTCG.exe")))
+
+            unsafe_zip = os.path.join(temp_dir, "unsafe.zip")
+            with zipfile.ZipFile(unsafe_zip, "w") as archive:
+                archive.writestr("../outside.exe", b"bad")
+            with self.assertRaises(ValueError):
+                server._safe_extract_emulator(unsafe_zip, os.path.join(temp_dir, "unsafe"))
+
+    def test_emu_installer_verifies_release_checksum_before_install(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            archive_buffer = io.BytesIO()
+            with zipfile.ZipFile(archive_buffer, "w") as archive:
+                archive.writestr("duckstation-qt-x64-ReleaseLTCG.exe", b"test-emulator")
+            archive_bytes = archive_buffer.getvalue()
+            release_response = MagicMock()
+            release_response.json.return_value = {"assets": [{
+                "name": "duckstation-windows-x64-release.zip",
+                "browser_download_url": "https://github.com/stenzek/duckstation/releases/download/v-test/duckstation-windows-x64-release.zip",
+                "digest": "sha256:" + server.hashlib.sha256(archive_bytes).hexdigest(),
+                "size": len(archive_bytes),
+            }]}
+            download_response = MagicMock()
+            download_response.headers = {"Content-Length": str(len(archive_bytes))}
+            download_response.iter_content.return_value = [archive_bytes]
+            download_response.__enter__.return_value = download_response
+
+            with patch.object(server.paths, "EMULATORS_DIR", temp_dir), \
+                 patch.object(server.requests, "get", side_effect=[release_response, download_response]):
+                install_dir, executable = server._install_duckstation()
+
+            self.assertTrue(os.path.isdir(install_dir))
+            self.assertTrue(os.path.isfile(executable))
+
+    def test_generic_emu_installer_downloads_official_release_into_feyora(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            archive_buffer = io.BytesIO()
+            with zipfile.ZipFile(archive_buffer, "w") as archive:
+                archive.writestr("PPSSPPWindows64.exe", b"exe")
+            archive_bytes = archive_buffer.getvalue()
+            package_url = "https://github.com/hrydgard/ppsspp/releases/download/v1.20.4/PPSSPP-v1.20.4-Windows-x64.zip"
+            release_response = MagicMock()
+            release_response.json.return_value = [{"assets": [{
+                "name": "PPSSPP-v1.20.4-Windows-x64.zip",
+                "browser_download_url": package_url,
+                "digest": "sha256:" + server.hashlib.sha256(archive_bytes).hexdigest(),
+                "size": len(archive_bytes),
+            }]}]
+            download_response = MagicMock()
+            download_response.url = package_url
+            download_response.headers = {"Content-Length": str(len(archive_bytes))}
+            download_response.iter_content.return_value = [archive_bytes]
+            download_response.__enter__.return_value = download_response
+
+            with patch.object(server.paths, "EMULATORS_DIR", temp_dir), \
+                 patch.object(server.requests, "get", side_effect=[release_response, download_response]):
+                install_dir, executable = server._install_emulator("psp")
+
+            self.assertTrue(install_dir.startswith(temp_dir))
+            self.assertTrue(os.path.isfile(executable))
+
+    def test_emu_install_route_uses_the_selected_platform(self):
+        with patch.object(server, "_install_emulator", return_value=("/emu/PCSX2", "/emu/PCSX2/pcsx2-qt.exe")) as install:
+            result = server.emulator_install({"platform": "ps2"})
+
+        install.assert_called_once_with("ps2")
+        self.assertEqual(result["emulator"], "pcsx2")
+        self.assertTrue(result["installed"])
+
+    def test_emu_install_route_rejects_unknown_platform(self):
+        with self.assertRaises(server.HTTPException):
+            server.emulator_install({"platform": "unknown"})
+
+    def test_generic_emu_archive_extraction_supports_7z_and_rejects_traversal(self):
+        import py7zr
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = os.path.join(temp_dir, "Dolphin.exe")
+            with open(source, "wb") as executable:
+                executable.write(b"exe")
+            archive_path = os.path.join(temp_dir, "valid.7z")
+            with py7zr.SevenZipFile(archive_path, "w") as archive:
+                archive.write(source, arcname="Dolphin.exe")
+            extract_path = os.path.join(temp_dir, "extract")
+            server._safe_extract_package(archive_path, extract_path, "7z")
+            self.assertTrue(os.path.isfile(os.path.join(extract_path, "Dolphin.exe")))
+
+            malicious = os.path.join(temp_dir, "unsafe.zip")
+            with zipfile.ZipFile(malicious, "w") as archive:
+                archive.writestr("../outside.exe", b"bad")
+            with self.assertRaises(ValueError):
+                server._safe_extract_package(malicious, os.path.join(temp_dir, "unsafe"), "zip")
 
 
 if __name__ == "__main__":

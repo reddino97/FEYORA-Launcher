@@ -34,6 +34,7 @@ else:
     DATA_DIR = os.path.join(RES_DIR, "data")
 
 COVERS_DIR = os.path.join(DATA_DIR, "covers")
+EMULATORS_DIR = os.path.join(DATA_DIR, "emulators")
 DATA_FILE = os.path.join(DATA_DIR, "launcher_data.json")
 
 
@@ -41,3 +42,4 @@ def ensure_dirs():
     os.makedirs(USER_DIR, exist_ok=True)
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(COVERS_DIR, exist_ok=True)
+    os.makedirs(EMULATORS_DIR, exist_ok=True)
