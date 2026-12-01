@@ -1,127 +1,207 @@
-# 🎮 FEYORA PC Launcher (Native Console Edition)
+<div align="center">
+  <img src="icon.png" alt="Logo FEYORA" width="180">
+  <p><strong>Gaming. Should be easy</strong></p>
+  <h1>FEYORA</h1>
+  <p><strong>Un Vibe-coded Game Launcher per Windows.</strong></p>
+  <p>I tuoi giochi, gli emulatori e le tue app in un'unica interfaccia pensata per il controller.</p>
+</div>
 
-Un launcher per giochi PC progettato per funzionare **esattamente come Steam Big Picture e la Dashboard Xbox**:
-- **Applicazione Desktop Nativa Autonoma**: integrata tramite `pywebview` e il motore isolato Windows WebView2. Nessun browser esterno Edge, nessuna estensione, nessuna barra degli indirizzi o scheda indesiderata.
-- **Interfaccia "Obsidian Kinetic"** (design Google Stitch): hero cinematografico, carosello giochi a squircle, widget Spotify / tasto Discord / telemetria PC, alone neon sul focus del controller. Funziona **offline**: Tailwind, font e icone sono inclusi in `static/`.
-- **Personalizzazione Copertine**: possibilità di cambiare la copertina di qualsiasi gioco (tramite file dal PC, suggerimenti online o URL web).
-- **100% Navigabile Esclusivamente da Gamepad** (o tastiera).
+## Cos'è FEYORA?
 
----
+FEYORA è un launcher che porta sul PC la semplicità di una console: apri la tua libreria, scegli cosa giocare e avvialo dal divano, con il controller in mano.
 
-## 🕹️ Mappa dei Comandi Gamepad
+Riunisce giochi installati da Steam ed Epic Games, titoli emulati e applicazioni aggiunte manualmente. Puoi organizzare i preferiti, cambiare copertine e sfondi, consultare le offerte e controllare la musica senza passare continuamente da una finestra all'altra.
 
-| Tasto Gamepad | Schermata Principale (Home / Carosello) | Finestra "Cambia Copertina" [X] | Finestra Dettagli / Impostazioni |
-|---|---|---|---|
-| **D-Pad ◀ / ▶** (o Stick SX) | Scorre le copertine dei giochi | Seleziona tra i suggerimenti grafici | Modifica valori / Cambia scheda |
-| **D-Pad ▲ / ▼** (o Stick SX) | Passa tra Categorie (in alto) e Azioni (in basso) | Naviga tra sezioni (File, Griglia, URL, Chiudi) | Scorre verticalmente le opzioni |
-| **Pulsante A** *(Croce PS)* | **AVVIA IL GIOCO** | **Applica copertina** / Sfoglia file | Conferma / Seleziona |
-| **Pulsante B** *(Cerchio PS)* | Chiudi pannelli / Torna alla lista | **Chiudi finestra** | **Torna alla Home** |
-| **Pulsante X** *(Quadrato PS)* | **CAMBIA COPERTINA** | - | Apri cambio copertina |
-| **Pulsante Y** *(Triangolo PS)* | **Aggiungi/Rimuovi Preferiti** | **Ripristina copertina originale** | Preferito |
-| **Start / Menu** | Apri / Chiudi **Impostazioni** | - | Chiudi / Torna |
-| **Back / View** | Apri / Chiudi **Profilo** | - | Chiudi / Torna |
-| **LB / RB** *(L1 / R1)* | **Cambia Categoria** (*TUTTI, PREFERITI, STEAM, EPIC, RECENTI*) | - | - |
-| **LT / RT** *(L2 / R2)* | **Salto rapido** (5 giochi) | - | - |
-| **L3 (Click Levetta SX)** | **Ricarica Librerie** Steam ed Epic | - | - |
+Si apre come un'app desktop, anche a schermo intero, senza schede o barra degli indirizzi del browser. Mouse e tastiera restano disponibili quando preferisci usarli.
 
-> *Nota Tastiera: Frecce per muoversi, Invio = A, Esc = B, X = Cambia Copertina, F o Y = Preferito, Q/E = LB/RB, S o M = Start/Menu, P o V = Profilo, F11 = Schermo Intero.*
+## Da dove nasce l'idea
 
----
+L'idea alla base di FEYORA è semplice: rendere più immediato giocare su PC. Tra librerie separate, emulatori e collegamenti sul desktop, scegliere un gioco può richiedere più passaggi del necessario. FEYORA vuole raccogliere questi punti di accesso in una schermata comoda da usare anche davanti alla TV.
 
-## 🖼️ Come Cambiare l'Immagine di un Gioco
+L'esperienza prende ispirazione dalle dashboard delle console e dalle interfacce da salotto come Steam Big Picture. **Playnite** è una fonte di ispirazione per la libreria unificata e il flusso di collegamento degli account. Il design parte anche da proposte realizzate con **Google Stitch**, adattate durante lo sviluppo.
 
-1. Posizionati sul gioco desiderato e premi il tasto **X** del gamepad (oppure clicca su **Copertina**).
-2. Si aprirà la finestra di personalizzazione dove puoi:
-   - Premere **Sfoglia File dal PC [A]**: apre la finestra di dialogo di Windows per selezionare qualsiasi immagine (`.jpg`, `.png`, `.webp`) sul tuo computer.
-   - Scegliere tra le **Copertine Suggerite & Ufficiali**: copertine verticali ad alta risoluzione 600x900 scaricate automaticamente da Steam o store ufficiali.
-   - **Incollare un URL**: inserire il link di un'immagine trovata sul web.
-   - Premere **Ripristina Predefinita [Y]**: per ripristinare in qualsiasi momento la copertina originale.
+### Un Vibe-coded Game Launcher
 
----
+FEYORA è un **Vibe-coded Game Launcher**: un progetto sviluppato con l'aiuto dell'intelligenza artificiale, attraverso idee, prototipi, modifiche al codice e miglioramenti nell'uso quotidiano.
 
-## 🚀 Come Avviare il Launcher
+È un progetto in evoluzione: interfaccia, navigazione e integrazioni vengono affinate nel tempo, con l'obiettivo di rendere l'esperienza sempre più semplice e piacevole.
 
-Fai doppio clic sull'icona **FEYORA Launcher** sul tuo Desktop (oppure avvia `run.bat`).
-L'applicazione si aprirà a schermo intero nativo come console autonoma.
+## Le sezioni del launcher
 
+| Sezione | Cosa trovi |
+| --- | --- |
+| **Giochi** | Giochi installati, avvio rapido e accesso alla libreria dei titoli posseduti. |
+| **EMU** | Giochi emulati e gestione degli emulatori. |
+| **Preferiti** | I titoli che vuoi tenere a portata di mano. |
+| **App** | Programmi e collegamenti aggiunti al launcher. |
+| **Negozio** | Giochi in evidenza, uscite, ricerca e confronto delle offerte disponibili. |
 
----
+## Tutte le funzioni
 
-## 🎵 Widget Spotify
+### Giochi e libreria unificata
 
-Mostra brano, copertina e progresso e controlla play/pausa/avanti/indietro tramite i controlli multimediali di Windows (funziona con Spotify desktop, e con qualsiasi player che li esponga).
-Servono questi pacchetti (una volta sola):
+- Rilevamento dei giochi installati da **Steam ed Epic Games**, con possibilità di ripetere la scansione.
+- Collegamento degli account per consultare i titoli posseduti e richiederne l'installazione attraverso il relativo client.
+- Aggiunta manuale di giochi e programmi tramite file `.exe`, `.lnk`, `.bat` e `.url`.
+- Avvio dei giochi direttamente dalla loro scheda.
+- Preferiti e ordinamento per giochi recenti, più giocati o aggiunti.
+- Dettagli con tempo di gioco registrato dal launcher, ultimo avvio, percorso e dimensione su disco quando disponibili.
+- Rimozione dalla libreria dei collegamenti aggiunti manualmente.
 
-```
+I client delle piattaforme continuano a gestire le proprie installazioni e gli eventuali accessi richiesti dai giochi.
+
+### Emulatori
+
+La sezione **Gestisci emulatori** raccoglie installazione, aggiornamento e configurazione dei percorsi. Puoi selezionare un eseguibile già presente, scegliere la cartella dei giochi e avviare i titoli dalla sezione EMU.
+
+| Sistema | Emulatore integrato nella gestione |
+| --- | --- |
+| PlayStation 1 | DuckStation |
+| PlayStation 2 | PCSX2 |
+| PlayStation Portable | PPSSPP |
+| Nintendo GameCube e Wii | Dolphin |
+| PlayStation 3 | RPCS3 |
+| Nintendo 3DS | Azahar |
+| Nintendo Wii U | Cemu |
+| Nintendo Switch | Eden |
+| Altre console | RetroArch, con selezione del core |
+
+Sono disponibili anche lo stato della configurazione, la scansione dei giochi e la possibilità di contrassegnare le voci DLC per escluderle dai titoli avviabili.
+
+FEYORA non include giochi, BIOS o firmware. Alcuni emulatori richiedono file di sistema e passaggi di configurazione nella propria interfaccia; compatibilità e funzionamento dei singoli giochi dipendono dall'emulatore utilizzato.
+
+### FEYORA Helper
+
+FEYORA Helper è una pagina di supporto accessibile tramite **codice QR**, con telefono e PC sulla stessa rete locale. Aiuta a completare operazioni meno comode con il controller:
+
+- Configurazione degli account e delle integrazioni disponibili.
+- Invio dei propri file di sistema per gli emulatori e visualizzazione del loro stato.
+- Telecomando del PC, da attivare esplicitamente, con touchpad, clic, scorrimento e inserimento di testo nell'applicazione attiva.
+
+L'accesso Epic viene completato nella finestra ufficiale aperta sul PC.
+
+### Copertine, sfondi e aspetto
+
+- Editor dedicato a **copertina e sfondo** di ogni gioco.
+- Immagini dal PC, da un URL oppure dai suggerimenti online disponibili.
+- Anteprima e regolazione della posizione dell'immagine per scegliere l'inquadratura.
+- Ripristino della grafica predefinita.
+- Integrazione facoltativa con **SteamGridDB**, tramite una propria chiave API, per recuperare altre immagini.
+- Tile orizzontali o verticali nelle sezioni principali; la libreria dei giochi da installare mantiene le copertine verticali.
+- Sfondo che segue il gioco selezionato, con intensità regolabile.
+- Cinque temi: **Nexus, Obsidian, Xbox Mode, PS5 e Bianco totale**.
+- Dimensione dell'interfaccia regolabile e opzione per ridurre le animazioni.
+
+### Negozio
+
+Il negozio permette di scoprire giochi e confrontare le offerte disponibili da **Steam, Epic Games e Xbox / Microsoft Store**.
+
+- Vetrina con giochi in evidenza e ultime uscite.
+- Ricerca per titolo, anche tramite tastiera a schermo.
+- Confronto dei prezzi disponibili, sconti e indicazione dell'offerta più conveniente tra quelle recuperate.
+- Preferiti del negozio e aggiornamento manuale dei risultati.
+- Selezione del paese e dei negozi da includere.
+- Integrazione facoltativa con **IsThereAnyDeal**, tramite chiave API.
+- Strumento nelle impostazioni per controllare la connessione ai servizi.
+
+Le offerte si aprono nel browser sul sito del venditore, dove puoi consultare i dettagli e completare l'acquisto. Prezzi e risultati dipendono dalla regione, dalla disponibilità dei servizi e dai dati restituiti: una fonte non raggiungibile può lasciare alcune offerte mancanti.
+
+### Musica, widget e informazioni
+
+- Musica di sottofondo ed effetti sonori dell'interfaccia, con controlli audio nelle impostazioni.
+- Widget multimediale con informazioni sul brano e comandi di riproduzione tramite i controlli multimediali di Windows, compatibile con Spotify e altre app supportate.
+- Collegamenti rapidi a Spotify, Discord e browser.
+- Telemetria del PC, inclusi utilizzo di CPU e memoria.
+- Indicatori di rete e controller.
+- Possibilità di mostrare o nascondere i widget.
+
+### Impostazioni e lingue
+
+Le impostazioni occupano una schermata dedicata e sono divise in **Generali, Aspetto, Libreria, Input, Negozio, Sistema e Ringraziamenti**.
+
+Puoi cambiare nickname e lingua, avvio con Windows, apertura a schermo intero, tema, scala dell'interfaccia, widget, sorgenti della libreria, simboli dei pulsanti Xbox o PlayStation, vibrazione e intensità, audio e volume. Sono disponibili anche pulizia della cache, apertura della cartella dati e ripristino delle impostazioni.
+
+L'interfaccia supporta **12 lingue**: italiano, inglese, spagnolo, francese, tedesco, portoghese brasiliano, russo, cinese semplificato, giapponese, coreano, turco e polacco. Al primo avvio viene scelta una lingua in base a quella del sistema, quando supportata.
+
+## Usare FEYORA con il controller
+
+La navigazione è pensata per il gamepad. I suggerimenti a schermo indicano le azioni disponibili nella sezione corrente; i comandi possono cambiare nei menu e negli editor.
+
+| Pulsante, con nomi Xbox | Azione principale |
+| --- | --- |
+| Croce direzionale / stick sinistro | Spostarsi tra gli elementi. |
+| **A** | Confermare, aprire o avviare. |
+| **B** | Tornare indietro o chiudere. |
+| **X** | Aprire l'editor della copertina nella libreria. |
+| **Y** | Cambiare lo stato di preferito nella libreria. |
+| **LB / RB** | Cambiare sezione; nell'editor passare tra copertina e sfondo. |
+| **Start / Menu** | Aprire le impostazioni. |
+| **Select / View** | Aprire i dettagli del gioco selezionato. |
+
+Nel **negozio**, **A** entra nelle offerte di un gioco e conferma quella selezionata; **B** torna alle schede, **Y** apre la ricerca, **X** aggiorna e **L3** gestisce il preferito.
+
+Puoi usare anche mouse e tastiera: frecce per muoverti, **Invio** per confermare, **Esc** per tornare indietro e **F11** per cambiare la modalità a schermo intero. Le finestre esterne dei client e degli emulatori seguono i propri comandi.
+
+## Come iniziare
+
+FEYORA è progettato per **Windows** e utilizza **Microsoft Edge WebView2 Runtime** per visualizzare l'interfaccia desktop.
+
+### Versione compilata
+
+Se hai il pacchetto compilato, avvia `FEYORA.exe`; se hai il programma di installazione, installalo e apri FEYORA dal collegamento creato.
+
+1. Avvia il launcher e lascia completare la scansione dei giochi installati.
+2. Apri **Impostazioni → Libreria** per scegliere le piattaforme e collegare gli account.
+3. Aggiungi eventuali giochi e app mancanti con il riquadro **Aggiungi**.
+4. Per i giochi emulati, apri **EMU → Gestisci emulatori** e imposta emulatore e cartella dei giochi.
+5. Seleziona un titolo e avvialo. Puoi personalizzarne la grafica dall'editor.
+
+### Avvio dal codice sorgente
+
+Occorrono Python per Windows con `pip` e WebView2 Runtime. Dalla cartella del progetto, installa le dipendenze:
+
+```powershell
 pip install -r requirements.txt
 ```
 
-Senza i pacchetti `winrt-*` il resto del launcher funziona normalmente e il widget mostra "Non disponibile".
+Poi avvia [run.bat](run.bat). Le dipendenze sono elencate in [requirements.txt](requirements.txt); quelle Windows Runtime abilitano il widget multimediale.
 
-## 💬 Tasto Discord
+## Dati e connessione
 
-Un semplice tasto «Apri Discord» che avvia l'app Discord installata sul PC.
+Le preferenze e le immagini personalizzate vengono conservate sul PC:
 
-## 🛠️ Modificare lo stile
+| Modalità | Cartella dati |
+| --- | --- |
+| Avvio dal sorgente | `data` nella cartella del progetto. |
+| Versione compilata/installata | `%APPDATA%\FEYORA\data` |
 
-Il CSS è precompilato in `static/app.css`. Se cambi le classi Tailwind in `index.html` / `app.js` devi ricompilarlo:
+Puoi aprire il percorso effettivamente utilizzato da **Impostazioni → Sistema**. Per un backup, chiudi FEYORA e copia la cartella dati. La variabile d'ambiente `FEYORA_DATA_DIR` permette di scegliere un percorso alternativo.
 
-```
+Font, icone e risorse dell'interfaccia sono locali. Ricerca delle immagini, collegamento degli account, negozio e download degli emulatori richiedono una connessione; l'avvio dei giochi già presenti dipende anche dai requisiti dei rispettivi client e titoli.
+
+Le chiavi SteamGridDB e IsThereAnyDeal sono facoltative: servono ad abilitare le rispettive integrazioni.
+
+## Per chi vuole modificare il progetto
+
+FEYORA usa **Python, FastAPI e pywebview** per l'app desktop e il backend, con un'interfaccia **HTML, CSS e JavaScript**. Il frontend servito dall'app si trova in [static](static/).
+
+### Ricompilare lo stile Tailwind
+
+Con Node.js e npm disponibili:
+
+```powershell
 npm i tailwindcss@3.4.17
 npx tailwindcss -c tailwind.config.js -i input.css -o static/app.css --minify
 ```
 
----
+### Creare l'app per Windows
 
-## 📦 Creare l'exe e l'installer (Windows)
+Esegui [build.bat](build.bat): lo script prepara le dipendenze e genera l'app in `dist\FEYORA\FEYORA.exe`.
 
-1. Fai doppio clic su **`build.bat`** (installa le dipendenze, crea `dist\FEYORA\FEYORA.exe` e, se trova **Inno Setup 6**, anche `installer_output\FEYORA-Setup-<versione>.exe`).
-2. *(Facoltativo)* Scarica il "WebView2 Runtime Evergreen Bootstrapper" da Microsoft e mettilo in `redist\MicrosoftEdgeWebview2Setup.exe`: l'installer lo lancia solo se WebView2 manca.
+Se è disponibile **Inno Setup 6**, viene creato anche l'installer in `installer_output`. Il bootstrapper WebView2 può essere incluso collocandolo in `redist\MicrosoftEdgeWebview2Setup.exe` prima della compilazione.
 
-**Dove finiscono i dati**
-- Da sorgente (`run.bat` / `python main.py`): in `data\` accanto al progetto, come prima.
-- Dall'exe installato: in `%APPDATA%\FEYORA\data` (preferiti, impostazioni, copertine). Il log degli errori è in `%APPDATA%\FEYORA\feyora.log`.
-- Per portare i dati dalla versione da sorgente a quella installata, copia `data\launcher_data.json` e `data\covers\` in `%APPDATA%\FEYORA\data`.
-- Per usare un'altra cartella: variabile d'ambiente `FEYORA_DATA_DIR`.
+## Ringraziamenti
 
-**Note**
-- La porta del server interno è scelta automaticamente a ogni avvio; la UI accetta solo richieste dalla finestra dell'app (token di sessione) e una seconda istanza porta in primo piano la prima.
-- Il file dialog per le copertine ora è quello nativo di pywebview (tkinter non è più incluso nell'exe).
+FEYORA si appoggia al lavoro dei progetti e dei servizi che integra: gli emulatori, le librerie software, le piattaforme di gioco e i servizi di immagini e offerte. Un ringraziamento particolare a **Playnite** per l'ispirazione alla libreria unificata e al collegamento degli account.
 
----
-
-## 🆕 Novità
-
-- **Temi** (solo colori e atmosfera): Obsidian, Xbox Mode, PS5, Bianco totale. Impostazioni → *Aspetto* (sinistra/destra per cambiare).
-- **Sfondo del gioco**: lo sfondo a tutto schermo cambia con il gioco selezionato (hero orizzontale; se manca usa il poster sfocato). Corretto anche un bug per cui il `<body>` lo copriva.
-- **SteamGridDB**: Impostazioni → *Immagini dei giochi*, incolla la tua chiave API gratuita (steamgriddb.com → Preferenze → API). Poster e sfondi vengono scaricati in automatico e salvati in cache; nel selettore copertine (X) le immagini SteamGridDB compaiono per prime. La chiave resta sul PC e non viene mai mandata alla UI.
-- **Store**: scheda STORE con le ultime uscite e il confronto prezzi Steam / Epic Games / Xbox (Microsoft Store), più la barra di ricerca. A apre la pagina dello store con il prezzo più basso (nel browser), X aggiorna. Usa endpoint pubblici **non ufficiali**: se uno store cambia o non risponde, gli altri vengono mostrati lo stesso e in alto compare "Non raggiungibile: ...".
-- **App e giochi personalizzati**: riquadro **+** a fine coda (schede TUTTI e APP). Scegli un `.exe`/`.lnk`/`.bat`/`.url`, il nome viene ricavato dal file; dai Dettagli si può rimuovere.
-- **Tasti**: Discord e Browser sono ora due pulsanti piccoli accanto a Spotify/Telemetria.
-
-Se modifichi `index.html`, `app.js` o `input.css`, ricompila il CSS: `npx tailwindcss@3.4.17 -c tailwind.config.js -i input.css -o static/app.css --minify`.
-
-
----
-
-## 🎨 Nuova UI (design Stitch "Nexus")
-
-- **Tema Nexus** (predefinito): nero puro, pannelli `#16181b`, accento azzurro ghiaccio, anello mint sul riquadro selezionato. Gli altri temi (Obsidian, Xbox Mode, PS5, Bianco totale) restano disponibili da Impostazioni → Aspetto.
-- **Header**: unico per tutta l'app (home e store): pill profilo + conteggio giochi, L1 / schede / R1, stato rete e controller, schermo intero, impostazioni, orologio con data.
-- **Carte della libreria**: immagine 16:10 + titolo centrato; i dettagli (ore, ultimo avvio, piattaforma) sono nell'hero in alto.
-- **Pagina Store** (scheda STORE): barra di ricerca, riquadro "In evidenza" con il **Confronto store** (prezzi Steam / Epic / Xbox ordinati dal più basso, con sconto) e griglia delle ultime uscite. "In evidenza" segue il riquadro selezionato col controller (o il mouse); A apre l'offerta migliore nel browser, X aggiorna.
-- Le parti del mockup che nel launcher non hanno dati reali (livello, trofei, FPS/DLSS, obiettivi, volume/batteria, Discord vocale) non sono state riprodotte: al loro posto ci sono i dati veri (ore di gioco, numero giochi, stato rete/controller) e il pulsante Discord.
-
----
-
-## 🆕 Versione 3
-
-**Layout fedele al design Stitch**: stessi margini, altezze e spaziature del mockup (contenitore 1720 px con margini 56, header da 80 px, hero, libreria con 6 carte per riga, 3 widget 4/3/5 colonne). La barra con i tasti guida in basso è stata rimossa. Lo store usa lo stesso header della home. Le sezioni Steam ed Epic sono state tolte dalle schede (restano i filtri nelle Impostazioni → Libreria).
-
-**Ordine dei giochi**: per ultimo aperto (mai alfabetico). Vale il più recente tra gli avvii da FEYORA e la data di Steam; a parità, i più recenti da installare/aggiungere. Altri ordinamenti (più giocati, aggiunti) sono nelle Impostazioni.
-
-**12 lingue** (Impostazioni → Generale → Lingua): italiano, English, español, français, Deutsch, português (Brasil), русский, 中文（简体）, 日本語, 한국어, Türkçe, polski. Alla prima apertura si usa la lingua di Windows se è tra queste. Per correggere o aggiungere traduzioni: modifica `tools/i18n_part*.py` (una riga per voce, 12 lingue in ordine) ed esegui `python tools/gen_i18n.py` (controlla che ogni voce abbia tutte le lingue e gli stessi segnaposto) che rigenera `static/i18n.js`.
-
-**Impostazioni** (6 categorie, L1/R1 per cambiare): Generale (lingua, nome profilo, avvio con Windows, avvio a schermo intero), Aspetto (tema, dimensione interfaccia, sfondo del gioco e intensità, riduci animazioni, widget), Libreria (Steam/Epic, ordinamento, SteamGridDB, ricarica, svuota cache), Controller e audio (stile pulsanti Xbox/PlayStation, vibrazione e intensità, effetti e volume), Negozio (paese dei prezzi, store attivi, chiave IsThereAnyDeal, **test connessione**), Sistema (versione, cartella dati, ripristino, chiudi).
-
-**Negozio (motore prezzi)**: ogni store ha più strade di ripiego e gli errori sono leggibili. *Impostazioni → Negozio → Test connessione* mostra cosa risponde e con quale errore. Epic protegge il catalogo con un anti-bot: se blocca, inserisci la chiave gratuita di **IsThereAnyDeal** (isthereanydeal.com/apps) e i prezzi di Steam, Epic e Microsoft arrivano da lì in modo stabile. Gli endpoint diretti di Epic e Microsoft non sono ufficiali e possono cambiare.
+Nomi e marchi citati appartengono ai rispettivi proprietari.
