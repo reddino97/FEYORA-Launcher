@@ -69,7 +69,7 @@ class SoundFX {
   setMusicScene(scene) {
     this.currentScene = scene;
     if (!this.enabled || !this.foreground) { this._fadeMusic(0); return; }
-    const sceneGain = scene === 'home' ? 0.22 : (scene === 'settings' ? 0.035 : 0);
+    const sceneGain = scene === 'home' ? 0.33 : (scene === 'settings' ? 0.0525 : 0);
     this._fadeMusic(this.volume * sceneGain * this.idleFactor);
   }
 

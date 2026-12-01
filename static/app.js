@@ -249,8 +249,7 @@ function initStoreKeyboard() {
           if (values[i]) { key.dataset.value = values[i]; key.textContent = values[i]; }
         });
       } else if (action === 'search') {
-        showStoreKeyboard(false);
-        loadStore();
+        submitStoreSearch();
       } else if (action === 'close') showStoreKeyboard(false);
       else insertStoreKey('', action);
     };
@@ -266,6 +265,16 @@ function insertStoreKey(value, action = '') {
   else input.value += value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.focus();
+}
+
+function submitStoreSearch() {
+  showStoreKeyboard(false);
+  loadStore().then(() => {
+    if (currentCat !== 'store' || storeKeyboardOpen) return;
+    const first = document.querySelector('#store-grid .store-card');
+    const open = $('sh-open');
+    setFocus(first || (open.offsetParent !== null ? open : $('store-q')));
+  });
 }
 
 function showToast(msg, icon = 'info') {
@@ -2836,6 +2845,7 @@ function offerText(o) {
 
 // "In evidenza" + pannello di confronto: segue il riquadro selezionato
 function setStoreSpotlight(t) {
+  const changed = t && (!storeSpot || storeKey(storeSpot) !== storeKey(t));
   storeSpot = t || null;
   const hero = $('store-hero');
   hero.classList.toggle('hidden', !t);
@@ -2892,11 +2902,18 @@ function setStoreSpotlight(t) {
   $('sh-bg').style.backgroundImage = artwork.length
     ? artwork.map(url => `url("${String(url).replace(/"/g, '%22')}")`).join(', ')
     : 'none';
+  if (changed && !settings.reduce_motion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    [$('sh-bg'), $('sh-title'), $('sh-sub')].forEach(el => {
+      el.getAnimations().forEach(animation => animation.cancel());
+      el.animate([{ opacity: 0 }, { opacity: getComputedStyle(el).opacity }], { duration: 280, easing: 'ease-out' });
+    });
+  }
 }
 
 function buildStoreTile(t, idx) {
   const el = document.createElement('div');
   el.className = 'store-card group';
+  el.style.setProperty('--store-enter-delay', `${Math.min(idx, 7) * 35}ms`);
   el.dataset.i = idx;
   el.dataset.key = storeKey(t);
   const selected = storeState.selectedKey === el.dataset.key;
@@ -2947,7 +2964,7 @@ function renderStoreFavoriteHint() {
   if (!key || !text) return;
   const label = storeStickLabel();
   key.textContent = label;
-  text.textContent = `Premi ${label} per aggiungere ai preferiti`;
+  text.textContent = `A: offerte · B: indietro · Y: cerca · X: aggiorna · ${label}: preferiti`;
 }
 
 function renderStore() {
@@ -3041,21 +3058,20 @@ function navigateStore(dir) {
     const card = focusedStoreRow.closest('.store-card');
     const rows = Array.from(card.querySelectorAll('.sc-row[data-store]'));
     const rowIndex = rows.indexOf(focusedStoreRow);
-    if (focusEl.classList.contains('sc-direct-open') && dir === 'left') setFocus(focusedStoreRow);
-    else if (dir === 'right' && !focusEl.classList.contains('sc-direct-open')) {
-      const directButton = focusedStoreRow.querySelector('.sc-direct-open');
-      if (directButton) setFocus(directButton);
-      else return;
-    } else if (dir === 'up') setFocus(rowIndex > 0 ? rows[rowIndex - 1] : card);
-    else if (dir === 'down') {
-      if (rowIndex < rows.length - 1) setFocus(rows[rowIndex + 1]);
-      else {
-        const nextTile = spatialNext(tiles, card, 'down');
-        if (nextTile) setFocus(nextTile);
+    let moved = false;
+    if (dir === 'up' || dir === 'down') {
+      const step = dir === 'up' ? -1 : 1;
+      const next = rows[rowIndex + step];
+      if (next) { setFocus(next); moved = true; }
+    } else if (dir === 'left' || dir === 'right') {
+      const nextCard = spatialNext(tiles, card, dir);
+      if (nextCard) {
+        const sameStore = nextCard.querySelector(`[data-store="${CSS.escape(focusedStoreRow.dataset.store)}"]`);
+        setFocus(sameStore || nextCard);
+        moved = true;
       }
-    } else if (dir === 'left') setFocus(card);
-    else return;
-    sfx('playMove');
+    } else return;
+    if (moved) sfx('playMove');
     return;
   }
   if (focusEl === q) {
@@ -3227,7 +3243,7 @@ function bind() {
   $('sh-open').onclick = () => { const u = $('sh-open').dataset.url; if (u) openUrl(u); };
   $('sh-refresh').onclick = () => loadStore(true);
   $('store-q').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { showStoreKeyboard(false); loadStore(); }
+    if (e.key === 'Enter') submitStoreSearch();
     else if (e.key === 'Escape') showStoreKeyboard(false);
   });
   initStoreKeyboard();
