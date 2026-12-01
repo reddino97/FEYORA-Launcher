@@ -11,7 +11,6 @@ const CATS = [
   ['emu', 'tab.emu', 'sports_esports'],
   ['fav', 'tab.fav', 'favorite'],
   ['custom', 'tab.apps', 'widgets'],
-  ['recent', 'tab.recent', 'history'],
   ['store', 'tab.store', 'shopping_bag']
 ];
 
@@ -300,7 +299,8 @@ function setArt(el, g, url, position = null) {
   img.alt = '';
   img.decoding = 'async';
   img.loading = el.closest('.game-card') ? 'lazy' : 'eager';
-  const pos = position || g.cover_position || { x: 50, y: 25 };
+  img.style.objectFit = 'cover';
+  const pos = position || g.cover_position || { x: 50, y: 50 };
   img.style.objectPosition = `${Number(pos.x ?? 50)}% ${Number(pos.y ?? 25)}%`;
   img.onerror = () => {
     if (h._loadToken === loadToken) h.innerHTML = procArt(g);
@@ -336,7 +336,6 @@ function getFilteredGames() {
     if (currentCat === 'emu') return g.category === 'emu' || g.source === 'Emulator';
     if (currentCat === 'fav') return g.is_fav;
     if (currentCat === 'custom') return g.source === 'Custom' || g.source === 'Launcher';
-    if (currentCat === 'recent') return g.last_played > 0;
     return true;
   }));
 }
@@ -394,7 +393,9 @@ function setCategory(id) {
     showStoreKeyboard(false);
     showStorePage(false);
   }
-  if (wasEmu) showEmuPage(false);
+  if (wasEmu) {
+    showEmuPage(false);
+  }
   renderCarousel();
   focusCard();
 }
@@ -413,7 +414,6 @@ function renderCarousel() {
 
   const isEmpty = games.length === 0 && !hasAddTile() && !hasLibraryTile();
   $('carousel-empty').classList.toggle('hidden', !isEmpty);
-  $('carousel-count-badge').textContent = t(games.length === 1 ? 'lib.count_one' : 'lib.count_many', { n: games.length });
   $('sort-label').textContent = t('sort.' + (settings.sort || 'recent'));
   $('header-games-count').textContent = `${allGames.length}`;
   $('lib-count-pill').textContent = `${allGames.length} ${t('lib.games')}`.toUpperCase();
@@ -509,22 +509,35 @@ function updateHero(g, addMode = false, libraryMode = false) {
   $('hero-category-label').textContent = heroCategory.toUpperCase();
   $('hero-status-text').textContent = (addMode ? t('hero.new') : (none ? t('hero.na') : t('hero.ready'))).toUpperCase();
   $('hero-platform-text').textContent = currentCat === 'emu' ? (emuSpec?.[2] || (emuSetup ? 'EMULATORI' : '--')).toUpperCase() : (addMode ? t('hero.app').toUpperCase() : (none ? '--' : srcName(g).toUpperCase()));
-  $('hero-custom-art-badge').classList.toggle('hidden', none || !g.is_custom_cover);
-  $('hero-size-pill').lastElementChild.textContent = none ? '--' : fmtSize(g.size_bytes);
-  $('hero-hours-pill').lastElementChild.textContent = none ? '--' : (g.hours ? t('time.played', { h: fmtHours(g.hours) }) : t('time.never_played'));
-  $('hero-last-pill').lastElementChild.textContent = none ? '--' : fmtLast(g.last_played);
-  $('card-playtime').textContent = none ? '0h' : (g.hours ? fmtHours(g.hours) : '0h');
+  const customArtBadge = $('hero-custom-art-badge');
+  if (addMode) {
+    // Keep its previous layout footprint, but don't show a game's badge on an add tile.
+    if (!customArtBadge.classList.contains('hidden')) customArtBadge.style.visibility = 'hidden';
+    $('hero-specs').style.visibility = 'hidden';
+  } else {
+    customArtBadge.style.removeProperty('visibility');
+    customArtBadge.classList.toggle('hidden', none || !g.is_custom_cover);
+    $('hero-specs').style.removeProperty('visibility');
+    $('hero-size-pill').lastElementChild.textContent = none ? '--' : fmtSize(g.size_bytes);
+    $('hero-hours-pill').lastElementChild.textContent = none ? '--' : (g.hours ? t('time.played', { h: fmtHours(g.hours) }) : t('time.never_played'));
+    $('hero-last-pill').lastElementChild.textContent = none ? '--' : fmtLast(g.last_played);
+  }
 
-  const pct = !none && totalHours > 0 ? Math.min(100, Math.round((g.hours || 0) / totalHours * 100)) : 0;
-  $('card-trophies-pct').textContent = `${pct}%`;
-  $('card-trophies-bar').style.width = `${pct}%`;
-  $('card-last-played').lastChild.textContent = ' ' + t('stats.last', { x: none ? '--' : fmtLast(g.last_played) });
-  $('card-path-text').textContent = none ? '--' : (g.install_path || t('stats.managed'));
+  if (!addMode) {
+    $('card-playtime').textContent = none ? '0h' : (g.hours ? fmtHours(g.hours) : '0h');
+    const pct = !none && totalHours > 0 ? Math.min(100, Math.round((g.hours || 0) / totalHours * 100)) : 0;
+    $('card-trophies-pct').textContent = `${pct}%`;
+    $('card-trophies-bar').style.width = `${pct}%`;
+    $('card-last-played').lastChild.textContent = ' ' + t('stats.last', { x: none ? '--' : fmtLast(g.last_played) });
+    $('card-path-text').textContent = none ? '--' : (g.install_path || t('stats.managed'));
+  }
   $('fav-icon').textContent = g && g.is_fav ? 'favorite' : 'favorite_border';
   $('fav-label').textContent = g && g.is_fav ? t('btn.unfav') : t('btn.fav');
 
   // Sfondo a tutto schermo che cambia col gioco (crossfade) + alone colorato dalla palette
-  ['btn-cover', 'btn-fav', 'btn-details'].forEach((id) => $(id).classList.toggle('hidden', addMode));
+  ['btn-cover', 'btn-fav', 'btn-details'].forEach((id) => {
+    $(id).classList.toggle('hero-action-placeholder', addMode);
+  });
   // Mantieni il riepilogo nel flusso anche sul tile "+": evita che la barra
   // della libreria salga quando il riepilogo non è disponibile.
   $('hero-stats').classList.toggle('is-add-placeholder', addMode);
@@ -707,11 +720,11 @@ function modalFocusables() {
   if (modalOpen === 'settings') {
     const cats = Array.from($('set-cats').children);
     const act = cats.find((b) => b.classList.contains('active')) || cats[0];
-    return [act, ...cats.filter((b) => b !== act), ...setPrims()].filter(Boolean);
+    return [act, ...cats.filter((b) => b !== act), ...setPrims(), $('st-close-top')].filter(e => e && !e.disabled && e.offsetParent !== null);
   }
   if (modalOpen === 'details') {
     return [
-      $('md-play'), $('md-cover-btn'), $('md-remove'), $('md-close'), $('md-close-top')
+      $('md-play'), $('md-cover-btn'), $('md-dlc'), $('md-remove'), $('md-close'), $('md-close-top')
     ].filter((e) => e && e.offsetParent !== null);
   }
 
@@ -743,6 +756,8 @@ function openDetails() {
   $('md-hours').textContent = g.hours ? fmtHours(g.hours) : t('time.never_played');
   $('md-path').textContent = g.install_path || g.launch_cmd || '-';
   $('md-remove').classList.toggle('hidden', g.source !== 'Custom');
+  $('md-dlc').classList.toggle('hidden', currentCat !== 'emu' || !g.id);
+  $('md-dlc').textContent = 'Segna come DLC e nascondi';
   openModal('details');
   sfx('playSelect');
 }
@@ -819,6 +834,7 @@ function setCoverMode(mode, suggestions = null) {
 
 function renderArtworkSuggestions(data) {
   const grid = $('cp-suggestions');
+  const focusedIndex = Array.from(grid.children).indexOf(focusEl);
   const list = coverMode === 'background' ? (data.background_suggestions || []) : (data.suggestions || []);
   const g = curGame();
   const activeUrl = g && (coverMode === 'background' ? (g.banner_url || artUrl(g)) : (g.poster_url || artUrl(g)));
@@ -841,6 +857,7 @@ function renderArtworkSuggestions(data) {
     b.onclick = () => applyArtwork((curGame() || {}).id, s.url, coverMode);
     grid.appendChild(b);
   });
+  if (focusedIndex >= 0) setFocus(grid.children[Math.min(focusedIndex, grid.children.length - 1)] || $('cp-browse-btn'));
 }
 
 async function openCoverModal() {
@@ -1085,12 +1102,33 @@ async function toggleFullscreen() {
 }
 
 // ---------------------------------------------------------------- Focus & Spatial Navigation
+// Navigate by actual geometry, including responsive grids and wrapped actions.
+function moveSpatialFocus(elements, dir) {
+  const list = elements.filter(el => el && el.isConnected && !el.disabled && el.offsetParent !== null);
+  if (!list.includes(focusEl)) { setFocus(list[0]); return; }
+  const origin = focusEl.getBoundingClientRect();
+  const horizontal = dir === 'left' || dir === 'right';
+  const cx = origin.left + origin.width / 2, cy = origin.top + origin.height / 2;
+  let best = null, score = Infinity;
+  for (const el of list) {
+    if (el === focusEl) continue;
+    const r = el.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
+    const forward = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
+    if (forward <= 1) continue;
+    const overlap = horizontal ? r.bottom > origin.top && r.top < origin.bottom : r.right > origin.left && r.left < origin.right;
+    const distance = forward + (horizontal ? Math.abs(dy) : Math.abs(dx)) * 2 + (overlap ? 0 : 10000);
+    if (distance < score) { score = distance; best = el; }
+  }
+  if (best) { setFocus(best); sfx('playMove'); }
+}
+
 function setFocus(el) {
-  if (!el) return;
+  if (!el || !el.isConnected || el.disabled || el.offsetParent === null || getComputedStyle(el).visibility === 'hidden') return;
   document.querySelectorAll('.focused').forEach((e) => e.classList.remove('focused'));
   focusEl = el;
   el.classList.add('focused');
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: el.closest && (el.closest('#store-page') || el.closest('#owned-page')) ? 'auto' : 'smooth' });
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
 
   const storeCard = el.classList.contains('store-card') ? el : (el.closest && el.closest('.store-card'));
   if (storeCard) {
@@ -1144,7 +1182,7 @@ function getHeaderElements() {
 }
 
 function getActionElements() {
-  return [$('btn-play'), $('btn-cover'), $('btn-fav'), $('btn-details')].filter((e) => e && e.offsetParent !== null);
+  return [$('btn-play'), $('btn-cover'), $('btn-fav'), $('btn-details')].filter((e) => e && !e.disabled && e.offsetParent !== null && getComputedStyle(e).visibility !== 'hidden');
 }
 
 function getWidgetElements() {
@@ -1177,7 +1215,7 @@ function navigateHome(dir) {
         return;
       }
       // Down from Header lands on Action Zone
-      const target = $(lastActionBtn) || $('btn-play');
+      const target = getActionElements().find(el => el.id === lastActionBtn) || $('btn-play');
       setFocus(target);
       sfx('playMove');
     }
@@ -1189,7 +1227,7 @@ function navigateHome(dir) {
     return;
   }
   if (zone === 'emu') {
-    const managerControls = Array.from(document.querySelectorAll('#emu-manager-grid .emu-manager-action, #emu-manager-grid .emu-core-select')).filter((el) => el.offsetParent !== null);
+    const managerControls = Array.from(document.querySelectorAll('#emu-config [data-f]')).filter((el) => el.offsetParent !== null);
     if (managerControls.includes(focusEl)) {
       const current = focusEl.getBoundingClientRect();
       const cx = current.left + current.width / 2;
@@ -1217,7 +1255,8 @@ function navigateHome(dir) {
       let target = index;
       if (dir === 'left' && index > 0) target--;
       else if (dir === 'right' && index < cards.length - 1) target++;
-      else if (dir === 'up') { setFocus(document.querySelector('#cats-nav .tab[data-cat="emu"]')); sfx('playMove'); return; }
+      else if (dir === 'up') { setFocus($('btn-play')); sfx('playMove'); return; }
+      else if (dir === 'down') { setFocus(getWidgetElements()[0]); return; }
       else return;
       emuSelectedIndex = target;
       cards.forEach((card, cardIndex) => card.classList.toggle('sel', cardIndex === target));
@@ -1262,12 +1301,12 @@ function navigateHome(dir) {
       selectGame(selectedIndex + 1);
     } else if (dir === 'up') {
       // Up from Carousel lands on Action Zone
-      const target = $(lastActionBtn) || $('btn-play');
+      const target = getActionElements().find(el => el.id === lastActionBtn) || $('btn-play');
       setFocus(target);
       sfx('playMove');
     } else if (dir === 'down') {
       // Down from Carousel lands on Widgets Zone
-      const target = $(lastWidgetBtn) || $('sp-play');
+      const target = getWidgetElements().find(el => el.id === lastWidgetBtn) || getWidgetElements()[0];
       setFocus(target);
       sfx('playMove');
     }
@@ -1283,7 +1322,7 @@ function navigateHome(dir) {
       if (idx < list.length - 1) { setFocus(list[idx + 1]); sfx('playMove'); }
     } else if (dir === 'up') {
       // Up from Widgets lands back on Carousel
-      focusCard();
+      if (currentCat === 'emu') focusEmuCard(); else focusCard();
       sfx('playMove');
     }
     return;
@@ -1342,20 +1381,7 @@ function navigateModal(dir) {
     return;
   }
 
-  if (modalOpen === 'details') {
-    if (dir === 'left') {
-      const next = idx > 0 ? list[idx - 1] : list[list.length - 1];
-      setFocus(next); sfx('playMove');
-    } else if (dir === 'right') {
-      const next = idx < list.length - 1 ? list[idx + 1] : list[0];
-      setFocus(next); sfx('playMove');
-    } else if (dir === 'up') {
-      setFocus($('md-close-top')); sfx('playMove');
-    } else if (dir === 'down') {
-      setFocus($('md-play')); sfx('playMove');
-    }
-    return;
-  }
+  if (modalOpen === 'details') { moveSpatialFocus(list, dir); return; }
 
   if (modalOpen === 'owned') {
     const games = Array.from(document.querySelectorAll('#owned-grid .owned-game'));
@@ -1392,78 +1418,13 @@ function navigateModal(dir) {
   }
 
   if (modalOpen === 'cover') {
-    const isModeCover = focusEl.id === 'cp-mode-cover';
-    const isModeBackground = focusEl.id === 'cp-mode-background';
-    const isBrowse = focusEl.id === 'cp-browse-btn';
-    const isReset = focusEl.id === 'cp-reset-btn';
-    const isUrlIn = focusEl.id === 'cp-url-in';
-    const isUrlBtn = focusEl.id === 'cp-apply-url-btn';
-    const isClose = focusEl.id === 'cp-close-btn';
-    const isPosition = focusEl.id === 'cp-position-x' || focusEl.id === 'cp-position-y';
-    const suggestions = Array.from(document.querySelectorAll('#cp-suggestions .cover-opt'));
-    const isGrid = focusEl.classList.contains('cover-opt');
-
-    if (isModeCover || isModeBackground) {
-      if (dir === 'left') { setFocus($('cp-mode-cover')); sfx('playMove'); }
-      else if (dir === 'right') { setFocus($('cp-mode-background')); sfx('playMove'); }
-      else if (dir === 'down') { setFocus($('cp-browse-btn')); sfx('playMove'); }
+    if (focusEl?.matches('input[type="range"]') && (dir === 'left' || dir === 'right')) {
+      nudgeCoverPosition(focusEl.id === 'cp-position-y' ? 'y' : 'x', dir === 'left' ? -5 : 5);
       return;
     }
-
-    if (isBrowse || isReset) {
-      if (dir === 'left') { setFocus($('cp-browse-btn')); sfx('playMove'); }
-      else if (dir === 'right') { setFocus($('cp-reset-btn')); sfx('playMove'); }
-      else if (dir === 'up') { setFocus(coverMode === 'background' ? $('cp-mode-background') : $('cp-mode-cover')); sfx('playMove'); }
-      else if (dir === 'down') {
-        const target = coverMode === 'cover' ? $('cp-position-x') : (suggestions[0] || $('cp-url-in'));
-        setFocus(target); sfx('playMove');
-      }
-      return;
-    }
-
-    if (isPosition) {
-      if (dir === 'left') nudgeCoverPosition(focusEl.id === 'cp-position-y' ? 'y' : 'x', -5);
-      else if (dir === 'right') nudgeCoverPosition(focusEl.id === 'cp-position-y' ? 'y' : 'x', 5);
-      else if (dir === 'up') setFocus(focusEl.id === 'cp-position-y' ? $('cp-position-x') : $('cp-browse-btn'));
-      else if (dir === 'down') setFocus(focusEl.id === 'cp-position-x' ? $('cp-position-y') : (suggestions[0] || $('cp-url-in')));
-      return;
-    }
-
-    if (isGrid) {
-      const gIdx = suggestions.indexOf(focusEl);
-      const cols = window.innerWidth >= 768 ? 4 : (window.innerWidth >= 640 ? 3 : 2);
-      if (dir === 'left') {
-        if (gIdx > 0) { setFocus(suggestions[gIdx - 1]); sfx('playMove'); }
-      } else if (dir === 'right') {
-        if (gIdx < suggestions.length - 1) { setFocus(suggestions[gIdx + 1]); sfx('playMove'); }
-      } else if (dir === 'up') {
-        if (gIdx - cols >= 0) { setFocus(suggestions[gIdx - cols]); sfx('playMove'); }
-        else { setFocus(coverMode === 'cover' ? $('cp-position-y') : $('cp-browse-btn')); sfx('playMove'); }
-      } else if (dir === 'down') {
-        if (gIdx + cols < suggestions.length) { setFocus(suggestions[gIdx + cols]); sfx('playMove'); }
-        else { setFocus($('cp-url-in')); sfx('playMove'); }
-      }
-      return;
-    }
-
-    if (isUrlIn || isUrlBtn) {
-      if (dir === 'left') { setFocus($('cp-url-in')); sfx('playMove'); }
-      else if (dir === 'right') { setFocus($('cp-apply-url-btn')); sfx('playMove'); }
-      else if (dir === 'up') {
-        const target = suggestions.length ? suggestions[suggestions.length - 1] : $('cp-browse-btn');
-        setFocus(target); sfx('playMove');
-      } else if (dir === 'down') {
-        setFocus($('cp-close-btn')); sfx('playMove');
-      }
-      return;
-    }
-
-    if (isClose) {
-      if (dir === 'up') { setFocus($('cp-apply-url-btn')); sfx('playMove'); }
-      return;
-    }
+    moveSpatialFocus(list, dir);
+    return;
   }
-
   // Generic fallback for any other modal
   if (dir === 'left' || dir === 'up') {
     const next = idx > 0 ? list[idx - 1] : list[list.length - 1];
@@ -1477,7 +1438,8 @@ function navigateModal(dir) {
 function activate() {
   const el = focusEl;
   if (!el) return;
-  if (el.tagName === 'INPUT') { focusTextInput(el); return; }
+  if (el.disabled) return;
+  if (el.tagName === 'INPUT') { if (el.type !== 'range') focusTextInput(el); return; }
   if (el.id === 'add-tile') { addCustomApp(); return; }
   if (el.id === 'library-tile') { openOwnedLibrary(); return; }
   if (el.id === 'emu-add-tile') { openEmuConfiguration(); return; }
@@ -1510,7 +1472,17 @@ GamepadManager.on('action', ({ action }) => {
   if (action === 'f11') return toggleFullscreen();
 
   if (modalOpen) {
-    if (action === 'b') return closeModal();
+    if (action === 'b') {
+      if (modalOpen === 'settings' && focusEl?.closest('#set-panel')) {
+        setFocus($('set-cats').querySelector('.active')); return;
+      }
+      return closeModal();
+    }
+    if (modalOpen === 'cover' && (action === 'lb' || action === 'rb')) {
+      setCoverMode(action === 'lb' ? 'cover' : 'background', coverArtworkData);
+      setFocus($(action === 'lb' ? 'cp-mode-cover' : 'cp-mode-background')); return;
+    }
+    if (modalOpen === 'details' && action === 'select') return closeModal();
     if (modalOpen === 'launch') {
       if (action === 'a') return activate();
       return;
@@ -1535,6 +1507,7 @@ GamepadManager.on('action', ({ action }) => {
     case 'b':
       if (getHomeZone() === 'emu') {
         if (!$('emu-config').classList.contains('hidden')) {
+          showEmuPage(true);
           $('emu-config').classList.add('hidden');
           $('emu-grid').classList.remove('hidden');
           focusEmuCard();
@@ -1546,6 +1519,9 @@ GamepadManager.on('action', ({ action }) => {
         return;
       }
       if (getHomeZone() === 'store') {
+        const card = focusEl?.closest('.store-card');
+        if (card && focusEl !== card) { setFocus(card); sfx('playBack'); return; }
+        if (storeKeyboardOpen) { showStoreKeyboard(false); setFocus($('store-q')); return; }
         const tab = document.querySelector('#cats-nav .tab[data-cat="store"]');
         if (tab) { showStoreKeyboard(false); setFocus(tab); sfx('playBack'); }
       } else if (getHomeZone() !== 'carousel') {
@@ -1571,7 +1547,8 @@ GamepadManager.on('action', ({ action }) => {
       return openDetails();
     case 'l3':
       if (currentCat === 'store') {
-        const tile = focusEl && focusEl.classList.contains('store-card') ? storeState.tiles[Number(focusEl.dataset.i)] : null;
+        const card = focusEl?.closest('.store-card');
+        const tile = card ? storeState.tiles[Number(card.dataset.i)] : storeSpot;
         if (tile) return toggleStoreFavorite(tile);
         return;
       }
@@ -1725,6 +1702,7 @@ function applySettings() {
   applyTheme(settings.theme);
   const root = document.documentElement;
   root.style.fontSize = `${16 * (settings.ui_scale || 100) / 100}px`;
+  root.classList.toggle('tile-layout-portrait', settings.tile_layout === 'portrait');
   root.classList.toggle('reduce-motion', !!settings.reduce_motion);
   root.style.setProperty('--bd-mult', settings.show_backdrop === false ? '0' : String((settings.backdrop_strength || 100) / 100));
   applyWidgets();
@@ -1796,6 +1774,7 @@ function setCats() {
     { id: 'look', label: 'set.cat.look', icon: 'palette', rows: [
       sel('theme', 'set.theme', 'set.theme_d', () => THEMES.map(([id]) => [id, t('theme.' + id)]), 'nexus'),
       sel('ui_scale', 'set.scale', 'set.scale_d', () => PCT([90, 100, 110, 125, 140]), 100, Number),
+      sel('tile_layout', 'set.tile_layout', 'set.tile_layout_d', () => [['landscape', t('set.tile_layout_wide')], ['portrait', t('set.tile_layout_portrait')]], 'landscape'),
       tg('show_backdrop', 'set.backdrop', 'set.backdrop_d'),
       sel('backdrop_strength', 'set.backdrop_str', null, () => PCT([50, 75, 100, 125, 150]), 100, Number),
       tg('reduce_motion', 'set.motion', 'set.motion_d', false),
@@ -1855,7 +1834,7 @@ function setCats() {
 }
 
 function setPrims() {
-  return Array.from(document.querySelectorAll('#set-rows [data-prim]')).filter((e) => e.offsetParent !== null);
+  return Array.from(document.querySelectorAll('#set-rows [data-prim]')).filter((e) => !e.disabled && e.offsetParent !== null);
 }
 
 function rowDef(el) {
@@ -1905,7 +1884,11 @@ async function fetchSysInfo() {
 
 function renderSettingsKeepFocus() {
   const cur = focusEl && focusEl.closest ? focusEl.closest('[data-row]') : null;
+  const sidebar = focusEl?.closest('#set-cats');
+  const secondary = focusEl?.hasAttribute('data-sec');
   renderSettings(cur ? cur.dataset.row : null);
+  if (sidebar) setFocus($('set-cats').querySelector('.active'));
+  else if (secondary && cur) setFocus($('set-rows').querySelector(`[data-row="${cur.dataset.row}"] [data-sec]`));
 }
 
 function buildSetRow(def) {
@@ -2015,11 +1998,17 @@ function switchSetCat(idOrDelta, focusSidebar) {
 
 function navigateSettings(dir) {
   const catBtns = Array.from($('set-cats').children);
+  if (focusEl === $('st-close-top')) {
+    if (dir === 'up') setFocus(catBtns[catBtns.length - 1]);
+    else if (dir === 'right') setFocus(setPrims()[0]);
+    return;
+  }
   if (focusEl && catBtns.includes(focusEl)) {
     const i = catBtns.indexOf(focusEl);
     if (dir === 'up' || dir === 'down') {
       const n = dir === 'up' ? i - 1 : i + 1;
       if (n >= 0 && n < catBtns.length) { switchSetCat(catBtns[n].dataset.cat, false); setFocus($('set-cats').children[n]); }
+      else if (dir === 'down') setFocus($('st-close-top'));
     } else if (dir === 'right') {
       const p = setPrims()[0];
       if (p) { setFocus(p); sfx('playMove'); }
@@ -2242,6 +2231,31 @@ async function openSteamSetup() {
   }
 }
 
+async function loadEmuHelperQr() {
+  const image = $('emu-helper-qr');
+  const status = $('emu-helper-status');
+  const link = $('emu-helper-link');
+  if (!image || !status || !link) return;
+  image.classList.add('hidden');
+  link.classList.add('hidden');
+  status.textContent = 'Preparazione del QR…';
+  try {
+    const response = await post('/api/steam/setup/start', {});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Impossibile preparare FEYORA Helper.');
+    if (typeof data.qr_data_uri !== 'string' || !data.qr_data_uri.startsWith('data:image/png;base64,')) {
+      throw new Error(t('owned.qr_error'));
+    }
+    image.src = data.qr_data_uri;
+    image.classList.remove('hidden');
+    link.href = data.url;
+    link.classList.remove('hidden');
+    status.textContent = 'Scansiona con il telefono sulla stessa rete Wi-Fi.';
+  } catch (error) {
+    status.textContent = error.message || 'FEYORA Helper non disponibile.';
+  }
+}
+
 async function pollSteamSetup() {
   if (modalOpen !== 'steam-setup') return;
   try {
@@ -2330,6 +2344,25 @@ async function removeCustom() {
   }
 }
 
+async function markCurrentEmuGameAsDlc() {
+  const game = currentCat === 'emu' ? curGame() : null;
+  if (!game) return;
+  const button = $('md-dlc');
+  button.disabled = true;
+  try {
+    const response = await post('/api/emu/dlc', { id: game.id, dlc: true });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || 'Impossibile aggiornare il titolo.');
+    closeModal();
+    await refreshEmuGames();
+    showToast(`“${result.name || game.name}” segnato come DLC e rimosso dalla lista`, 'check_circle');
+  } catch (error) {
+    showToast(error.message || 'Impossibile aggiornare il titolo.', 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // ---------------------------------------------------------------- Store / comparatore prezzi
 const STORES = [['steam', 'Steam'], ['epic', 'Epic'], ['xbox', 'Xbox']];
 const storeState = { tiles: [], errors: {}, mode: 'home', loading: false, token: 0, q: '', selectedKey: null };
@@ -2377,8 +2410,15 @@ function fmtMoney(v, cur) {
 
 function showEmuPage(on) {
   $('home-content').classList.remove('hidden');
-  $('carousel-section').classList.toggle('hidden', on);
-  $('home-widgets').classList.toggle('hidden', on);
+  $('carousel-section').classList.remove('hidden');
+  $('home-widgets').classList.remove('hidden');
+  $('carousel-rail').classList.toggle('hidden', on);
+  if (on) {
+    $('carousel-empty').classList.add('hidden');
+    $('carousel-section').appendChild($('emu-page'));
+  } else {
+    $('home-content').after($('emu-page'));
+  }
   $('store-page').classList.add('hidden');
   $('emu-page').classList.toggle('hidden', !on);
   if (on) {
@@ -2400,9 +2440,11 @@ function focusEmuCard() {
 function renderEmuManager() {
   const grid = $('emu-manager-grid');
   if (!grid) return;
-  const focusedPlatform = focusEl?.dataset?.platform;
+  const helperCard = $('emu-helper-card');
+  if (helperCard) grid.before(helperCard);
   grid.innerHTML = '';
-  $('emu-manager-count').textContent = `${Object.keys(EMU_SYSTEMS).length} piattaforme`;
+  const managerCount = $('emu-manager-count');
+  if (managerCount) managerCount.textContent = `${Object.keys(EMU_SYSTEMS).length} piattaforme`;
   Object.entries(EMU_SYSTEMS).forEach(([platform, [name, label, emulator]]) => {
     const status = emuManagerStatuses[platform];
     const installed = Boolean(status?.installed);
@@ -2430,6 +2472,17 @@ function renderEmuManager() {
       }
       await chooseEmuGamesFolder(platform);
     };
+    if (installed) {
+      const update = document.createElement('button');
+      update.type = 'button';
+      update.dataset.f = '';
+      update.dataset.platform = platform;
+      update.className = 'emu-manager-action emu-manager-update';
+      update.setAttribute('aria-label', `Aggiorna ${emulator}`);
+      update.innerHTML = '<span class="material-symbols-outlined">system_update_alt</span> Aggiorna';
+      update.onclick = () => updateEmulator(platform);
+      action.after(update);
+    }
     const core = card.querySelector('.emu-core-select');
     if (core) {
       core.dataset.platform = platform;
@@ -2491,12 +2544,6 @@ function renderEmuGames() {
   add.innerHTML = `<div class="flex flex-col items-center justify-center gap-2 w-full text-on-surface-variant py-8"><span class="material-symbols-outlined text-[56px] text-primary">sports_esports</span><span class="font-headline-sm font-bold text-on-surface">Gestisci emulatori</span><span class="font-body-sm">Installa emulatori e aggiungi cartelle giochi</span></div>`;
   add.onclick = openEmuConfiguration;
   grid.appendChild(add);
-  const count = $('emu-library-count');
-  if (count) count.textContent = `${emuGames.length} ${emuGames.length === 1 ? 'gioco' : 'giochi'}`;
-  const artStatus = $('emu-art-status');
-  if (artStatus) artStatus.textContent = settings.sgdb_enabled
-    ? 'Copertine e sfondi SteamGridDB: ricerca automatica attiva'
-    : 'Collega SteamGridDB nelle Impostazioni per cercare copertine e sfondi automaticamente';
   renderEmuManager();
   focusEmuCard();
 }
@@ -2541,13 +2588,18 @@ function updateEmuCardArt(game) {
 }
 
 function openEmuConfiguration() {
+  $('home-content').after($('emu-page'));
+  $('carousel-section').classList.add('hidden');
+  $('home-widgets').classList.add('hidden');
   $('emu-grid').classList.add('hidden');
   $('emu-config').classList.remove('hidden');
   $('emu-manager-overview').classList.remove('hidden');
   $('emu-config-description').textContent = 'Installa un emulatore e aggiungi la cartella in cui tieni i tuoi giochi.';
   renderEmuManager();
   refreshEmuManager();
-  setFocus($('emu-manager-grid').querySelector('[data-f]') || $('emu-config-close'));
+  $('emu-config').scrollTop = 0;
+  setFocus($('emu-config-close'));
+  loadEmuHelperQr();
 }
 
 async function launchEmuGame(path, name, platform = emuState.platform) {
@@ -2567,7 +2619,6 @@ async function refreshEmuStatus() {
     if (!response.ok) throw new Error(data.detail || 'Impossibile leggere lo stato.');
     Object.assign(emuState, data);
     emuManagerStatuses[emuState.platform] = data;
-    $('emu-library-title').textContent = 'Libreria emulata';
     renderEmuManager();
   } catch (error) {
     showToast(error.message || 'Impossibile controllare lo stato degli emulatori.', 'error');
@@ -2598,6 +2649,24 @@ async function installEmulator(platform = emuState.platform) {
     showToast(`${EMU_SYSTEMS[platform][2]} installato. Ora aggiungi la cartella giochi.`, 'check_circle');
   } catch (error) {
     showToast(error.message || 'Installazione non riuscita.', 'error');
+  } finally {
+    renderEmuManager();
+  }
+}
+
+async function updateEmulator(platform) {
+  const button = document.querySelector(`.emu-manager-update[data-platform="${CSS.escape(platform)}"]`);
+  if (button) { button.disabled = true; button.textContent = 'Aggiornamento…'; }
+  emuState.platform = platform;
+  try {
+    const response = await post('/api/emu/update', { platform });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Aggiornamento non riuscito.');
+    await refreshEmuStatus();
+    await refreshEmuManager();
+    showToast(`${EMU_SYSTEMS[platform][2]} aggiornato. Configurazioni e giochi sono stati conservati.`, 'check_circle');
+  } catch (error) {
+    showToast(error.message || 'Aggiornamento non riuscito.', 'error');
   } finally {
     renderEmuManager();
   }
@@ -2819,8 +2888,10 @@ function setStoreSpotlight(t) {
   $('sh-updated').innerHTML = storeState.updated
     ? `<span class="material-symbols-outlined text-[14px]">sync</span>${esc(I18N.t('store.synced', { t: new Date(storeState.updated * 1000).toLocaleTimeString(I18N.localeTag(), { hour: '2-digit', minute: '2-digit' }) }))}` : '';
 
-  const art = t.hero || t.image || t.poster;
-  $('sh-bg').style.backgroundImage = art ? `url("${String(art).replace(/"/g, '%22')}")` : 'none';
+  const artwork = [...new Set([t.hero, t.image, t.poster].filter(Boolean))];
+  $('sh-bg').style.backgroundImage = artwork.length
+    ? artwork.map(url => `url("${String(url).replace(/"/g, '%22')}")`).join(', ')
+    : 'none';
 }
 
 function buildStoreTile(t, idx) {
@@ -2883,7 +2954,7 @@ function renderStore() {
   const grid = $('store-grid');
   renderStoreFavoriteHint();
   const hadFocus = focusEl && grid.contains(focusEl);
-  const focusedKey = hadFocus && focusEl.dataset.key ? focusEl.dataset.key : null;
+  const focusedKey = hadFocus ? focusEl.closest('.store-card')?.dataset.key : null;
   grid.innerHTML = '';
   const names = { steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox', rete: 'Rete' };
   const bad = Object.keys(storeState.errors).map((k) => names[k] || k);
@@ -3152,7 +3223,7 @@ function bind() {
   $('br-open').onclick = () => openApp('browser');
   $('md-remove').onclick = removeCustom;
   $('store-refresh').onclick = () => loadStore(true);
-  $('emu-config-close').onclick = () => { $('emu-config').classList.add('hidden'); $('emu-grid').classList.remove('hidden'); focusEmuCard(); };
+  $('emu-config-close').onclick = () => { showEmuPage(true); $('emu-config').classList.add('hidden'); $('emu-grid').classList.remove('hidden'); focusEmuCard(); };
   $('sh-open').onclick = () => { const u = $('sh-open').dataset.url; if (u) openUrl(u); };
   $('sh-refresh').onclick = () => loadStore(true);
   $('store-q').addEventListener('keydown', (e) => {
@@ -3175,6 +3246,7 @@ function bind() {
 
   // Details modal
   $('md-play').onclick = () => currentCat === 'emu' ? launchEmuGame((curGame() || {}).id, (curGame() || {}).name, (curGame() || {}).platform) : openLaunch();
+  $('md-dlc').onclick = markCurrentEmuGameAsDlc;
   $('md-cover-btn').onclick = () => { closeModal(); openCoverModal(); };
   $('md-close').onclick = closeModal;
   $('md-close-top').onclick = closeModal;

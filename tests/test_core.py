@@ -6,6 +6,7 @@ import time
 import unittest
 import asyncio
 import zipfile
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
@@ -114,6 +115,49 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             "null", pair, method="POST", path="/epic/submit/another-token"))
         self.assertFalse(server._steam_pair_origin_allowed(
             "null", pair, method="GET", path="/epic/submit/token"))
+        self.assertTrue(server._steam_pair_origin_allowed(
+            "null", pair, method="POST", path="/remote/input/token"))
+        self.assertFalse(server._steam_pair_origin_allowed(
+            "null", pair, method="POST", path="/remote/input/other-token"))
+
+    def test_remote_input_validation_is_allowlisted_and_bounded(self):
+        self.assertEqual(server._steam_remote_validate_event(
+            {"type": "mouse_move", "dx": -120, "dy": 120}),
+            {"type": "mouse_move", "dx": -120, "dy": 120})
+        self.assertEqual(server._steam_remote_validate_event(
+            {"type": "type_text", "text": "Ciao!"}),
+            {"type": "type_text", "text": "Ciao!"})
+        for event in (
+            {"type": "mouse_move", "dx": 121, "dy": 0},
+            {"type": "mouse_button", "button": "middle", "down": True},
+            {"type": "key", "key": "DELETE"},
+            {"type": "type_text", "text": "x" * 257},
+            {"type": "shell", "command": "anything"},
+        ):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                server._steam_remote_validate_event(event)
+
+    def test_remote_control_requires_activation_and_accepts_only_current_session(self):
+        pair = {"token": "test-token", "expires": time.time() + 60,
+                "remote_enabled": False, "remote_window_started": time.monotonic(),
+                "remote_request_count": 0, "remote_mouse_down": False}
+        with patch.object(server, "_steam_setup", pair), \
+             patch.object(server, "sys", SimpleNamespace(platform="win32")), \
+             patch.object(server, "_windows_remote_input") as inject:
+            with self.assertRaises(server.HTTPException) as error:
+                server.helper_remote_input("test-token", {"type": "key", "key": "ENTER"})
+            self.assertEqual(error.exception.status_code, 403)
+
+            server.helper_remote_enable("test-token")
+            result = server.helper_remote_input("test-token", {"type": "key", "key": "ENTER"})
+            self.assertEqual(result, {"ok": True})
+            inject.assert_called_once_with({"type": "key", "key": "ENTER"})
+
+            server.helper_remote_disable("test-token")
+            self.assertFalse(pair["remote_enabled"])
+            with self.assertRaises(server.HTTPException) as error:
+                server.helper_remote_input("test-token", {"type": "key", "key": "ENTER"})
+            self.assertEqual(error.exception.status_code, 403)
 
     def test_epic_catalog_items_are_loaded_concurrently_and_filtered(self):
         import threading
@@ -167,6 +211,9 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertIn("File di sistema per gli emulatori", page)
         self.assertIn("/emu/upload/test-token?", page)
         self.assertIn("rpcs3_firmware", page)
+        self.assertIn("Telecomando PC", page)
+        self.assertIn("Attiva telecomando", page)
+        self.assertIn("remote-left-hold", page)
 
     def test_helper_system_file_upload_stages_only_allowlisted_file_types(self):
         from starlette.requests import Request
@@ -186,6 +233,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             result = asyncio.run(server.helper_upload_system_file("test-token", request))
             self.assertTrue(result["ok"])
             self.assertEqual(result["size"], len(payload))
+            self.assertEqual(result["statuses"]["duckstation_bios"]["state"], "received")
             with open(result["path"], "rb") as received:
                 self.assertEqual(received.read(), payload)
             self.assertTrue(result["path"].endswith(os.path.join("DuckStation", "bios", "system.bin")))
@@ -214,6 +262,47 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(executable_dir, "portable.txt")))
             with open(os.path.join(executable_dir, "bios", "system.bin"), "rb") as bios_file:
                 self.assertEqual(bios_file.read(), b"bios")
+
+    def test_helper_system_file_status_reports_staged_and_manual_firmware(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            firmware_dir = os.path.join(temp_dir, "system-files", "RPCS3", "firmware")
+            nand_dir = os.path.join(temp_dir, "system-files", "Dolphin", "nand")
+            os.makedirs(firmware_dir)
+            os.makedirs(nand_dir)
+            with open(os.path.join(firmware_dir, "PS3UPDAT.PUP"), "wb") as firmware:
+                firmware.write(b"firmware")
+            with open(os.path.join(nand_dir, "nand.bin"), "wb") as nand:
+                nand.write(b"nand backup")
+            with patch.object(server.paths, "EMULATORS_DIR", temp_dir):
+                statuses = server._helper_system_file_statuses()
+                page = server._helper_system_files_panel("test-token")
+
+        self.assertEqual(statuses["rpcs3_firmware"]["state"], "manual")
+        self.assertIn("File → Install Firmware", statuses["rpcs3_firmware"]["detail"])
+        self.assertEqual(statuses["dolphin_nand"]["state"], "manual")
+        self.assertIn("Importa backup NAND BootMii", statuses["dolphin_nand"]["detail"])
+        self.assertEqual(statuses["duckstation_bios"]["state"], "missing")
+        self.assertIn('data-system-file-state="rpcs3_firmware"', page)
+        self.assertIn('value="retroarch_bios"', page)
+        self.assertIn("updateEmuSystemFileStatuses", page)
+
+    def test_retroarch_system_files_are_placed_in_standard_system_folder(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            install_dir = os.path.join(temp_dir, "RetroArch")
+            executable_dir = install_dir
+            staged_dir = os.path.join(temp_dir, "system-files", "RetroArch", "system")
+            os.makedirs(staged_dir)
+            os.makedirs(install_dir)
+            with open(os.path.join(install_dir, "retroarch.exe"), "wb") as executable:
+                executable.write(b"exe")
+            with open(os.path.join(staged_dir, "example.bin"), "wb") as bios:
+                bios.write(b"bios")
+            with patch.object(server.paths, "EMULATORS_DIR", temp_dir):
+                server._integrate_staged_emulator_files("retroarch", executable_dir)
+                statuses = server._helper_system_file_statuses()
+            with open(os.path.join(install_dir, "system", "example.bin"), "rb") as bios:
+                self.assertEqual(bios.read(), b"bios")
+        self.assertEqual(statuses["retroarch_bios"]["state"], "ready")
 
     def test_epic_helper_start_shows_official_login_and_code_form(self):
         from starlette.requests import Request
@@ -429,6 +518,21 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertEqual({game["name"] for game in result["games"]}, {"game"})
         self.assertEqual(result["games"][0]["platform_label"], "PSP")
 
+    def test_emu_library_hides_dlc_files_but_keeps_similarly_named_games(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dlc_dir = os.path.join(folder, "DLC")
+            os.mkdir(dlc_dir)
+            for name in ("Main Game.nsp", "Main Game - DLC.nsp", "DLCQuest.nsp"):
+                with open(os.path.join(folder, name), "wb") as game_file:
+                    game_file.write(b"test")
+            with open(os.path.join(dlc_dir, "Expansion Pack.nsp"), "wb") as game_file:
+                game_file.write(b"test")
+            data = {"settings": {"emulation": {"switch": {"games_dir": folder}}}}
+            with patch.object(server, "load_data", return_value=data):
+                result = server.emulator_games("switch")
+
+        self.assertEqual({game["name"] for game in result["games"]}, {"Main Game", "DLCQuest"})
+
     def test_eden_switch_library_and_fullscreen_launch(self):
         with tempfile.TemporaryDirectory() as folder:
             game_path = os.path.join(folder, "homebrew.nsp")
@@ -467,6 +571,37 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertEqual([game["platform"] for game in result["games"]], ["ps1", "wii"])
         self.assertEqual(result["platforms"], list(server.EMU_PLATFORMS))
         self.assertEqual(scan.call_count, len(server.EMU_PLATFORMS))
+
+    def test_emu_all_games_hides_user_marked_dlc_titles(self):
+        fixtures = [
+            {"games": [
+                {"id": "ps1-game", "name": "Gran Turismo", "platform": "ps1", "platform_label": "PS1"},
+                {"id": "ps1-dlc", "name": "Bonus Disc", "platform": "ps1", "platform_label": "PS1"},
+            ]},
+        ]
+        with patch.object(server, "load_data", return_value={"emu_dlc_games": ["ps1-dlc"]}), \
+             patch.object(server, "emulator_games", side_effect=fixtures + [{"games": []}] * (len(server.EMU_PLATFORMS) - 1)):
+            result = server.emulator_all_games()
+
+        self.assertEqual([game["id"] for game in result["games"]], ["ps1-game"])
+
+    def test_emu_dlc_marking_requires_a_scanned_game_and_persists(self):
+        game = {"id": "ps1-game", "name": "Gran Turismo"}
+        data = {"emu_dlc_games": []}
+        with patch.object(server, "load_data", return_value=data), \
+             patch.object(server, "save_data") as save, \
+             patch.object(server, "emulator_games", side_effect=[{"games": [game]}] + [{"games": []}] * (len(server.EMU_PLATFORMS) - 1)):
+            result = server.emulator_set_dlc({"id": "ps1-game", "dlc": True})
+
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(data["emu_dlc_games"], ["ps1-game"])
+        save.assert_called_once_with(data)
+
+        with patch.object(server, "load_data", return_value={"emu_dlc_games": []}), \
+             patch.object(server, "emulator_games", return_value={"games": []}):
+            with self.assertRaises(server.HTTPException) as error:
+                server.emulator_set_dlc({"id": "not-in-library", "dlc": True})
+        self.assertEqual(error.exception.status_code, 404)
 
     def test_steamgriddb_art_lookup_accepts_a_game_from_the_emu_folder(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -664,6 +799,41 @@ class SteamOwnedLibraryTests(unittest.TestCase):
 
             self.assertTrue(install_dir.startswith(temp_dir))
             self.assertTrue(os.path.isfile(executable))
+
+    def test_generic_emu_update_replaces_program_and_preserves_user_files(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            install_dir = os.path.join(temp_dir, "PPSSPP")
+            os.makedirs(install_dir)
+            executable_path = os.path.join(install_dir, "PPSSPPWindows64.exe")
+            with open(executable_path, "wb") as file:
+                file.write(b"old emulator")
+            config_path = os.path.join(install_dir, "controls.ini")
+            with open(config_path, "w", encoding="utf-8") as file:
+                file.write("user settings")
+
+            archive_buffer = io.BytesIO()
+            with zipfile.ZipFile(archive_buffer, "w") as archive:
+                archive.writestr("PPSSPPWindows64.exe", b"updated emulator")
+            archive_bytes = archive_buffer.getvalue()
+            package_url = "https://github.com/hrydgard/ppsspp/releases/download/test/PPSSPP.zip"
+            package = {"url": package_url, "name": "PPSSPP.zip", "format": "zip",
+                       "digest": server.hashlib.sha256(archive_bytes).hexdigest(), "size": len(archive_bytes)}
+            download_response = MagicMock()
+            download_response.url = package_url
+            download_response.headers = {"Content-Length": str(len(archive_bytes))}
+            download_response.iter_content.return_value = [archive_bytes]
+            download_response.__enter__.return_value = download_response
+
+            with patch.object(server.paths, "EMULATORS_DIR", temp_dir), \
+                 patch.object(server, "_resolve_emulator_package", return_value=package), \
+                 patch.object(server.requests, "get", return_value=download_response):
+                result_dir, result_executable = server._install_emulator("psp", force_update=True)
+
+            self.assertEqual(result_dir, install_dir)
+            with open(result_executable, "rb") as file:
+                self.assertEqual(file.read(), b"updated emulator")
+            with open(config_path, encoding="utf-8") as file:
+                self.assertEqual(file.read(), "user settings")
 
     def test_emu_install_route_uses_the_selected_platform(self):
         with patch.object(server, "_install_emulator", return_value=("/emu/PCSX2", "/emu/PCSX2/pcsx2-qt.exe")) as install:

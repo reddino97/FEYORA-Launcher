@@ -1,5 +1,14 @@
 /* Correzioni layout launcher gamepad */
 
+/* Velo verticale tenue e omogeneo sopra il backdrop di gioco. */
+.backdrop-shade {
+  background: linear-gradient(
+    to top,
+    rgb(var(--c-surface) / .58) 0%,
+    rgb(var(--c-surface) / .50) 100%
+  );
+}
+
 /* Il launcher occupa sempre il viewport: lo scroll resta solo nei pannelli interni. */
 html, body {
   width: 100%;
@@ -9,6 +18,7 @@ html, body {
   overscroll-behavior: none;
 }
 #app {
+  isolation: isolate;
   width: 100%;
   height: 100vh;
   height: 100dvh;
@@ -35,6 +45,12 @@ body > #app > main > div:first-child {
   max-height: 100%;
   overflow: hidden;
 }
+/* Riserva lo stesso slot al riquadro del gioco: la riga tile non sale
+   quando titolo, dettagli o azioni del gioco selezionato cambiano altezza. */
+#hero-spotlight {
+  min-height: clamp(16rem, 37vh, 18rem);
+  flex: 0 0 auto;
+}
 #emu-page:not(.hidden) {
   flex: 1 1 0;
   width: 100%;
@@ -44,8 +60,7 @@ body > #app > main > div:first-child {
 #emu-grid:not(.hidden) {
   flex: 0 0 auto;
   min-height: 0;
-  max-height: min(34vh, 300px);
-  align-items: stretch;
+  align-items: flex-start;
   margin: 0;
   padding: 1rem;
   scroll-padding: 1rem;
@@ -103,6 +118,18 @@ body > #app > main > div:first-child {
 .emu-manual-setup-tag { align-self: flex-start; max-width: 100%; padding: .3rem .55rem; border: 1px solid rgb(var(--c-primary) / .32); border-radius: 999px; background: rgb(var(--c-primary) / .1); color: rgb(var(--c-primary)); font: 750 .62rem/1.2 Manrope, sans-serif; }
 .emu-manager-card-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; margin-top: auto; color: rgb(var(--c-on-surface-variant)); font: 650 .61rem/1.25 Manrope, sans-serif; }
 .emu-manager-action { min-height: 38px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: .5rem .7rem; border: 1px solid rgb(var(--c-outline-variant) / .3); border-radius: 999px; background: rgb(var(--c-surface-container-highest)); color: rgb(var(--c-on-surface)); font: 750 .72rem/1.2 Sora, sans-serif; transition: background-color .18s ease, box-shadow .18s ease, transform .18s ease; }
+.emu-manager-action:disabled { opacity: .65; }
+.emu-config-header { flex-wrap: wrap; }
+.emu-helper-card { min-width: 0; display: flex; flex-direction: column; align-items: stretch; justify-content: space-between; gap: .65rem; padding: .9rem; text-align: left; }
+.emu-helper-copy { min-width: 0; display: flex; align-items: center; gap: .45rem; color: rgb(var(--c-primary)); }
+.emu-helper-copy > .material-symbols-outlined { flex: 0 0 auto; font-size: 1.25rem; }
+.emu-helper-copy > div { min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+.emu-helper-copy strong { color: rgb(var(--c-on-surface)); font: 750 .65rem/1.2 Sora, sans-serif; white-space: nowrap; }
+.emu-helper-copy span:last-child { max-width: 140px; color: rgb(var(--c-on-surface-variant)); font: 550 .58rem/1.3 Manrope, sans-serif; }
+#emu-helper-qr { width: min(100%, 112px); height: auto; aspect-ratio: 1; align-self: center; padding: 5px; border-radius: .4rem; background: white; object-fit: contain; }
+#emu-helper-link { align-self: stretch; padding: .55rem .7rem; border-radius: 999px; background: rgb(var(--c-surface-container-highest)); color: rgb(var(--c-primary)); font: 700 .68rem/1.2 Manrope, sans-serif; text-align: center; white-space: nowrap; }
+#emu-helper-link.focused { outline: 2px solid rgb(var(--c-focus)); outline-offset: 2px; box-shadow: 0 0 18px rgb(var(--c-primary) / .28); }
+#emu-manager-overview > div:first-of-type { flex-wrap: wrap; }
 .emu-manager-action .material-symbols-outlined { font-size: 1.05rem; }
 .emu-manager-action.install { border-color: transparent; background: rgb(var(--c-primary)); color: rgb(var(--c-on-primary)); }
 .emu-manager-action.focused { outline: 2px solid rgb(var(--c-focus)); outline-offset: 2px; box-shadow: 0 0 18px rgb(var(--c-primary) / .28); transform: scale(1.015); }
@@ -170,8 +197,6 @@ body > #app > main > div:first-child {
 .emu-game-title { color: rgb(var(--c-on-surface)); font: 750 .78rem/1.2 Sora, sans-serif; }
 .emu-game-system { color: rgb(var(--c-primary)); font: 700 .62rem/1.2 Manrope, sans-serif; }
 @media (max-height: 760px) {
-  #emu-grid:not(.hidden) { max-height: 28vh; }
-  .emu-game-card .art { min-height: 110px !important; }
   #emu-config .emu-dual-config-grid { gap: .6rem; }
   #emu-config article { gap: .75rem; padding: 1rem; }
 }
@@ -182,14 +207,27 @@ html, html *, body {
 }
 
 /* L'area di scroll contiene ingrandimento, outline e ombra del tile selezionato. */
-#carousel-rail {
-  padding: 1rem;
-  margin: 0;
-  scroll-padding: 1rem;
+#carousel-rail,
+#emu-grid:not(.hidden) {
+  /* Lo scroll orizzontale ritaglia anche verticalmente: riserva spazio all'alone.
+     I margini compensano il padding extra mantenendo posizione e misura dei tile. */
+  padding: 3rem 3rem 4rem;
+  margin: -2rem -2rem -3rem;
+  scroll-padding: 3rem;
+  flex-shrink: 0;
+}
+
+/* La libreria EMU usa lo stesso spazio del carosello Giochi. */
+#carousel-section > #emu-page:not(.hidden) {
+  display: contents;
 }
 
 /* Il riepilogo resta nel flusso quando è selezionato "+". */
-.hero-stats.is-add-placeholder {
+#hero-stats.is-add-placeholder {
+  visibility: hidden;
+  pointer-events: none;
+}
+.hero-action-placeholder {
   visibility: hidden;
   pointer-events: none;
 }
@@ -278,6 +316,22 @@ html, html *, body {
 
 .app-header {
   min-height: 5rem;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, .92) 0%,
+    rgba(0, 0, 0, .62) 58%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  box-shadow: none;
+}
+
+.app-header::before {
+  display: none;
+}
+
+.app-header > * {
+  position: relative;
+  z-index: 1;
 }
 
 .store-fav {
@@ -595,7 +649,7 @@ html.reduce-motion #m-steam-setup.closing .steam-qr-dialog { animation-duration:
 .owned-account-action { border-color: rgb(var(--c-primary) / .38); background: rgb(var(--c-primary-container)); color: rgb(var(--c-on-primary-container)); }
 .owned-account-action .material-symbols-outlined { color: rgb(var(--c-primary)); }
 .owned-account-action.focused, .owned-page-back.focused { outline: 3px solid rgb(var(--c-focus)); outline-offset: 3px; box-shadow: 0 0 22px rgb(var(--c-primary) / .2); transform: scale(1.025); }
-#owned-grid.owned-grid { flex: 1 1 auto; min-height: 0; width: 100%; margin: 18px 0 10px; padding: 4px 6px 18px 2px; display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(118px, 10vw, 164px), 1fr)); grid-auto-rows: max-content; align-content: start; align-items: start; gap: clamp(10px, 1.1vw, 18px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+#owned-grid.owned-grid { flex: 1 1 auto; min-height: 0; width: 100%; margin: 18px 0 10px; padding: 10px 12px 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(118px, 10vw, 164px), 1fr)); grid-auto-rows: max-content; align-content: start; align-items: start; gap: clamp(10px, 1.1vw, 18px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scroll-padding: 10px; }
 #owned-grid .owned-game {
   min-width: 0;
   padding: .4rem;
@@ -638,3 +692,377 @@ html.reduce-motion #m-steam-setup.closing .steam-qr-dialog { animation-duration:
   #steam-setup-qr { width: 222px; height: 222px; }
 }
 
+/* Home, EMU e Libreria condividono dimensioni e formato delle copertine. */
+:root { --launcher-tile-art-ratio: 16 / 10; }
+.tile-layout-portrait { --launcher-tile-art-ratio: 3 / 4; }
+.game-card:not(.add-tile) .art {
+  aspect-ratio: var(--launcher-tile-art-ratio);
+}
+#owned-grid .owned-art { aspect-ratio: 3 / 4; }
+.game-card:not(.add-tile) .art {
+  flex: 0 0 auto;
+  min-height: 0 !important;
+}
+#owned-grid.owned-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 1rem;
+}
+#owned-grid .owned-game { min-width: 0; width: 100%; }
+
+/* I tile azione (+, libreria, gestione EMU) hanno la stessa sagoma dei giochi. */
+.game-card.add-tile { aspect-ratio: var(--launcher-tile-art-ratio); }
+.game-card.add-tile > div { padding-block: 1rem; }
+
+@media (max-width: 1000px) {
+  .game-card { flex-basis: calc(33.333% - .75rem); min-width: 175px; }
+  #owned-grid.owned-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  .game-card { flex-basis: calc(50% - .5rem); min-width: 165px; }
+  #owned-grid.owned-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Nel formato verticale riduce i tile sui viewport bassi: così la Home
+   conserva spazio per i widget invece di spingerli fuori schermo. */
+html.tile-layout-portrait #hero-spotlight { min-height: clamp(11rem, 26vh, 15rem); }
+html.tile-layout-portrait #home-content { gap: .6rem; }
+html.tile-layout-portrait #carousel-section { margin-top: .5rem; }
+html.tile-layout-portrait #home-widgets { flex: 0 0 auto; margin-top: .5rem; margin-bottom: 0; }
+
+/* Giochi, EMU, Preferiti e App condividono la stessa larghezza e copertina 16:10. */
+.game-card { flex-basis: calc(25% - .75rem); min-width: 240px; }
+.game-card:not(.add-tile) .art,
+.game-card.add-tile { aspect-ratio: var(--launcher-tile-art-ratio); }
+html.tile-layout-portrait .game-card {
+  flex-basis: clamp(160px, 19vh, 220px);
+  min-width: clamp(160px, 19vh, 220px);
+}
+
+/* Gestione emulatori: schede più ampie e leggibili, ispirate al riferimento Stitch. */
+body:has(#emu-config:not(.hidden)) #home-content { display: none; }
+#emu-page:has(#emu-config:not(.hidden)) { padding-top: 1.25rem; }
+#emu-config:not(.hidden) {
+  max-width: none;
+  padding: 0 .5rem 1.5rem;
+  scrollbar-width: none;
+  scroll-padding-top: 7rem;
+}
+.emu-config-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 1rem;
+  border-radius: 1rem;
+  background: rgb(var(--c-surface-container-lowest) / .97);
+  flex-shrink: 0;
+}
+#emu-config-close { min-height: 44px; flex-shrink: 0; }
+#emu-manager-overview { padding: .25rem; }
+#emu-config,
+#emu-config .emu-manager-card,
+#emu-config .emu-config-header > div,
+#emu-config .emu-helper-copy { min-width: 0; }
+#emu-config .emu-manager-card { overflow-wrap: anywhere; }
+#emu-config .emu-core-select { min-width: 0; max-width: 100%; }
+#emu-manager-overview > div:first-child { flex-wrap: wrap; }
+#emu-manager-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+#emu-helper-card {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 1.25rem;
+}
+#emu-helper-card #emu-helper-qr { width: 96px; }
+#emu-helper-card #emu-helper-link { padding: .75rem 1rem; align-self: center; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+#emu-helper-card #emu-helper-link.hidden { display: none; }
+#emu-config .emu-manager-card { scroll-margin-block: 7rem 1rem; }
+#emu-config .emu-manager-action { margin-top: auto; }
+@media (max-width: 639px) {
+  .emu-config-header { flex-wrap: wrap; }
+  #emu-helper-card { grid-template-columns: minmax(0, 1fr) auto; }
+  #emu-helper-card #emu-helper-link { grid-column: 1 / -1; }
+}
+.emu-manager-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  gap: 1rem;
+}
+.emu-manager-card {
+  min-height: 220px;
+  gap: .75rem;
+  padding: 1.15rem;
+  border-color: rgb(var(--c-outline-variant) / .24);
+  border-radius: 1.25rem;
+  background: rgb(var(--c-surface-container-low) / .96);
+  box-shadow: 0 12px 28px rgb(0 0 0 / .24);
+}
+.emu-manager-card.active {
+  border-color: rgb(var(--c-primary) / .58);
+  box-shadow: 0 0 24px rgb(var(--c-primary) / .12), 0 12px 28px rgb(0 0 0 / .24);
+}
+.emu-manager-monogram {
+  flex-basis: 3.25rem;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: .85rem;
+  background: rgb(var(--c-surface-container-lowest));
+  font-size: .95rem;
+}
+.emu-manager-state { font-size: .63rem; }
+.emu-manager-card-title { font-size: 1.08rem; }
+.emu-manager-card-subtitle { font-size: .82rem; }
+.emu-manager-card-meta { font-size: .7rem; }
+.emu-manager-action { min-height: 44px; font-size: .8rem; }
+.emu-manager-action.install {
+  background: rgb(var(--c-primary-container));
+  color: rgb(var(--c-on-primary-container));
+}
+.emu-helper-card {
+  justify-content: flex-start;
+  border-style: dashed;
+  background: rgb(var(--c-surface-container-high) / .72);
+}
+.emu-helper-copy strong { font-size: .78rem; }
+.emu-helper-copy span:last-child { max-width: none; font-size: .68rem; }
+#emu-helper-qr { width: min(100%, 132px); }
+
+@media (max-width: 1000px) {
+  .game-card { flex-basis: calc(33.333% - .75rem); }
+}
+@media (max-width: 639px) {
+  .game-card { flex-basis: calc(50% - .5rem); min-width: 165px; }
+  .emu-manager-grid { grid-template-columns: 1fr; }
+}
+
+/* Impostazioni a tutto schermo: la navigazione principale resta nascosta. */
+body:has(#m-settings.on) .app-header { display: none !important; }
+#m-settings.modal-overlay {
+  z-index: 90;
+  display: none;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  overflow: hidden;
+  background: rgb(var(--c-surface) / .99);
+  backdrop-filter: none;
+}
+#m-settings.modal-overlay.on { display: flex; }
+#m-settings > .modal-card {
+  width: 100%;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: rgb(var(--c-surface));
+  box-shadow: none;
+}
+#m-settings > .modal-card > aside {
+  flex: 0 0 clamp(230px, 20vw, 320px);
+  width: auto;
+  padding: clamp(1.25rem, 2vw, 2rem);
+  border-right: 1px solid rgb(var(--c-outline-variant) / .25);
+  background: rgb(var(--c-surface-container-lowest) / .78);
+}
+#m-settings > .modal-card > aside > div:first-child {
+  min-height: 76px;
+  margin-bottom: 1.25rem;
+  padding: 1rem;
+  border: 1px solid rgb(var(--c-outline-variant) / .2);
+  border-radius: 1rem;
+  background: rgb(var(--c-surface-container-low));
+}
+#m-settings > .modal-card > aside > div:first-child .material-symbols-outlined {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  border-radius: .8rem;
+  background: rgb(var(--c-primary-container) / .14);
+}
+#m-settings > .modal-card > aside > div:first-child h2 {
+  font-size: 1.15rem;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+#set-cats {
+  min-height: 0;
+  overflow-y: auto;
+  padding: .2rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--c-primary-container) / .6) transparent;
+}
+#set-cats .set-cat {
+  min-height: 48px;
+  padding: .75rem 1rem;
+  border-radius: .85rem;
+}
+#set-cats .set-cat.active {
+  box-shadow: 0 0 20px rgb(var(--c-primary-container) / .18);
+}
+#st-close-top {
+  min-height: 48px;
+  margin-top: 1.25rem;
+  border: 1px solid rgb(var(--c-outline-variant) / .2);
+  border-radius: .85rem;
+}
+#m-settings #set-panel {
+  min-height: 0;
+  padding: clamp(1.5rem, 3vw, 3.5rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--c-primary-container) / .55) transparent;
+}
+#m-settings #set-panel-title {
+  position: sticky;
+  top: calc(-1 * clamp(1.5rem, 3vw, 3.5rem));
+  z-index: 3;
+  margin: calc(-1 * clamp(1.5rem, 3vw, 3.5rem)) calc(-1 * clamp(1.5rem, 3vw, 3.5rem)) 1.5rem;
+  padding: clamp(1.5rem, 3vw, 3.5rem) clamp(1.5rem, 3vw, 3.5rem) 1.25rem;
+  border-bottom: 1px solid rgb(var(--c-outline-variant) / .2);
+  background: rgb(var(--c-surface) / .96);
+  color: rgb(var(--c-on-surface));
+  font-family: Sora, sans-serif;
+  font-size: clamp(1.5rem, 2.4vw, 2.2rem);
+  line-height: 1.15;
+  letter-spacing: -.02em;
+  text-transform: uppercase;
+  backdrop-filter: blur(18px);
+}
+#m-settings #set-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 1rem;
+  width: 100%;
+  max-width: 1500px;
+  margin-inline: auto;
+}
+#m-settings #set-rows > .srow-col,
+#m-settings #set-rows > .srow:has(.set-test-out) {
+  grid-column: 1 / -1;
+}
+#m-settings #set-rows > .srow {
+  min-height: 96px;
+  padding: 1.15rem 1.35rem;
+  border: 1px solid rgb(var(--c-outline-variant) / .2);
+  border-radius: 1rem;
+  background: rgb(var(--c-surface-container-low) / .88);
+}
+#m-settings #set-rows > .srow:hover,
+#m-settings #set-rows > .srow.focused {
+  border-color: rgb(var(--c-primary) / .45);
+}
+
+@media (max-width: 760px) {
+  #m-settings > .modal-card { flex-direction: column; }
+  #m-settings > .modal-card > aside {
+    flex: 0 0 auto;
+    width: 100%;
+    max-height: 38dvh;
+    padding: .75rem 1rem;
+    border-right: 0;
+    border-bottom: 1px solid rgb(var(--c-outline-variant) / .25);
+  }
+  #m-settings > .modal-card > aside > div:first-child {
+    min-height: 0;
+    margin-bottom: .5rem;
+    padding: .5rem .75rem;
+  }
+  #m-settings > .modal-card > aside > div:first-child .material-symbols-outlined { width: 2rem; height: 2rem; }
+  #set-cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
+  #set-cats .set-cat { min-height: 40px; padding: .5rem .65rem; font-size: .75rem; }
+  #m-settings #set-panel { padding: 1rem; }
+  #m-settings #set-panel-title {
+    top: -1rem;
+    margin: -1rem -1rem 1rem;
+    padding: 1rem;
+  }
+  #m-settings #set-rows { grid-template-columns: 1fr; gap: .65rem; }
+  #m-settings #set-rows > .srow-col,
+  #m-settings #set-rows > .srow:has(.set-test-out) { grid-column: auto; }
+  #m-settings #set-rows > .srow { min-height: 76px; padding: .9rem; }
+  #st-close-top { min-height: 40px; margin-top: .5rem; }
+}
+
+
+/* Controller layouts: consistent surfaces, readable controls and real tile previews. */
+#m-settings > .modal-card {
+  background: radial-gradient(ellipse at top right, rgb(var(--c-primary-container) / .10), transparent 65%), rgb(var(--c-surface));
+}
+#m-settings #set-rows { grid-template-columns: minmax(0, 1fr); max-width: 1100px; }
+#m-settings #set-rows > .srow { min-height: 84px; background: rgb(var(--c-surface-container-low) / .9); }
+#m-settings #set-rows > .srow:has(.focused), #m-settings #set-rows > .srow.focused {
+  border-color: rgb(var(--c-primary)); background: rgb(var(--c-surface-container-high));
+}
+#set-cats { display: flex; flex-direction: column; }
+#set-cats, #m-settings #set-panel { scrollbar-width: none; }
+#set-cats::-webkit-scrollbar, #m-settings #set-panel::-webkit-scrollbar { display: none; }
+#set-panel { scroll-padding-block: 7rem 2rem; }
+#set-panel::after {
+  content: 'A: seleziona · ← →: modifica · B: categorie / indietro · L1 / R1: categoria';
+  display: block; padding: 1.5rem .25rem .25rem; color: rgb(var(--c-on-surface-variant)); font-size: .8rem;
+}
+#cover-card.cover-modal-card { width: min(1180px, 94vw); max-width: 1180px; gap: 2rem; border: 1px solid rgb(var(--c-outline-variant) / .35); border-radius: 1.5rem; }
+#cover-card .cover-preview-col { flex: 0 0 30%; min-width: 0; }
+#cover-card .cover-options-col { flex: 1 1 0; min-width: 0; }
+#cp-tile-preview { width: 100%; max-width: 300px; aspect-ratio: var(--launcher-tile-art-ratio); border-radius: .85rem; }
+#cp-box.background-mode { aspect-ratio: 16 / 9; border-radius: .85rem; }
+#cover-card:has(#cp-box.background-mode) #cp-suggestions { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)) !important; }
+#cover-card:has(#cp-box.background-mode) #cp-suggestions > .cover-opt { height: auto !important; aspect-ratio: 16 / 9 !important; }
+#cover-card .cover-opt, #cover-card button, #cover-card input { border-radius: .85rem; }
+#cover-card button { min-height: 44px; }
+#cp-url-in { width: 100%; min-width: 0; }
+#cp-suggestions { scrollbar-width: none !important; padding: .6rem !important; }
+#cp-suggestions::-webkit-scrollbar { display: none; }
+#cp-mode-help::after { content: ' L1 / R1: copertina / sfondo · A: applica · B: chiudi'; }
+#details-card { max-width: 840px; border: 1px solid rgb(var(--c-outline-variant) / .35); border-radius: 1.5rem; }
+#details-card > div > div:last-child { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#details-card button { min-height: 48px; border-radius: .85rem; }
+#details-card #md-close-top { width: 48px; }
+#md-path { white-space: normal; overflow-wrap: anywhere; }
+#details-card .focused, #cover-card .focused { outline: 2px solid rgb(var(--c-primary)); outline-offset: 3px; }
+@media (max-width: 650px) {
+  #cover-card.cover-modal-card { width: 96vw; gap: 1rem; }
+  #cover-card .cover-preview-col { flex-basis: auto; }
+  #details-card > div > div:last-child { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Store: vetrina stabile, immagini ampie e confronto leggibile. */
+#store-page:not(.hidden) { gap: 1.5rem; scrollbar-width: none; padding-bottom: 3rem; }
+#store-page::-webkit-scrollbar { display: none; }
+#store-page > * { flex-shrink: 0; min-width: 0; }
+#store-page > div:first-child { width: 100%; max-width: 900px; margin: 0 auto; }
+#store-q { border-radius: 1rem; height: 52px; border: 1px solid rgb(var(--c-outline-variant) / .3); }
+#store-refresh { width: 52px; height: 52px; border-radius: 1rem; }
+#store-hero { min-height: 340px; border-radius: 1.5rem; border: 1px solid rgb(var(--c-outline-variant) / .3); }
+#store-hero > .relative { padding: clamp(1.25rem, 3vw, 2.5rem); gap: 2rem; }
+#sh-bg { opacity: .65; mix-blend-mode: normal; }
+#sh-title { font-size: clamp(1.8rem, 3.2vw, 3.4rem); line-height: 1.12; white-space: normal; overflow-wrap: anywhere; }
+#sh-sub { font-size: 1.15rem; }
+#sh-open, #sh-refresh { min-height: 48px; border-radius: .85rem; }
+#store-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4rem; padding: .4rem; }
+#store-grid .store-card, #store-grid .store-card.store-selected {
+  grid-column: auto; min-width: 0; padding: 0; overflow: hidden; border-radius: 1.1rem;
+  background: rgb(var(--c-surface-container-low) / .9); border: 1px solid rgb(var(--c-outline-variant) / .22);
+}
+#store-grid .sc-art, #store-grid .store-card.store-selected .sc-art { aspect-ratio: 16 / 9; border-radius: 0; }
+#store-grid .sc-art img { width: 100%; height: 100%; object-fit: cover; }
+#store-grid h3 { margin: .9rem 1rem .2rem; padding: 0; font-size: 1.05rem; line-height: 1.4; color: rgb(var(--c-on-surface)); white-space: normal; min-height: 2.8em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#store-grid .sc-prices { margin: 0 1rem; padding: 0; background: transparent; }
+#store-grid .sc-row.na { display: none; }
+#store-grid .sc-row { min-height: 36px; font-size: .85rem; border-radius: .5rem; }
+#store-grid .sc-row.best { color: rgb(var(--c-primary)); }
+#store-grid .sc-cta { margin: .75rem 1rem 1rem; padding: .7rem .9rem; border-radius: .7rem; }
+#store-grid .store-card.focused, #store-grid .store-card.store-selected { outline: 2px solid rgb(var(--c-primary)); outline-offset: 3px; transform: none; }
+#store-note { max-width: 40%; font-size: .75rem; }
+@media (max-width: 1000px) { #store-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 639px) { #store-grid { grid-template-columns: minmax(0, 1fr); } #store-hero { min-height: 0; } }
+#store-hero .sh-row.na { display: none; }
+#store-hero .sh-row { border-radius: 1rem; }
+#sh-bg { background-size: cover; background-position: center; }
+#store-hero > .bg-gradient-to-r { background: linear-gradient(90deg, rgb(var(--c-surface-container-lowest) / .95), rgb(var(--c-surface-container-lowest) / .55)); }

@@ -72,7 +72,7 @@ class GamepadEngine {
       }
 
       // Don't intercept if user is typing in text input (e.g. Nickname or URL)
-      if (e.target && e.target.tagName === 'INPUT' && e.target.type === 'text') {
+      if (e.target && (e.target.tagName === 'TEXTAREA' || e.target.isContentEditable || (e.target.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(e.target.type)))) {
         if (e.key === 'Escape' || e.key === 'Enter') {
           e.target.blur();
         }
@@ -175,10 +175,12 @@ class GamepadEngine {
     const axX = pad.axes[0] || 0;
     const axY = pad.axes[1] || 0;
 
-    const left = btn(14) || axX < -this.deadzone;
-    const right = btn(15) || axX > this.deadzone;
-    const up = btn(12) || axY < -this.deadzone;
-    const down = btn(13) || axY > this.deadzone;
+    // A diagonal stick movement must produce one navigation step, not two.
+    const horizontal = Math.abs(axX) >= Math.abs(axY);
+    const left = btn(14) || (horizontal && axX < -this.deadzone);
+    const right = btn(15) || (horizontal && axX > this.deadzone);
+    const up = btn(12) || (!horizontal && axY < -this.deadzone);
+    const down = btn(13) || (!horizontal && axY > this.deadzone);
 
     this.checkEdge('left', left, true, () => this.handleAction('left'));
     this.checkEdge('right', right, true, () => this.handleAction('right'));
@@ -192,8 +194,8 @@ class GamepadEngine {
 
     this.checkEdge('lb', btn(4), false, () => this.handleAction('lb'));
     this.checkEdge('rb', btn(5), false, () => this.handleAction('rb'));
-    this.checkEdge('lt', btn(6) || pad.axes[2] > 0.5, true, () => this.handleAction('lt'));
-    this.checkEdge('rt', btn(7) || pad.axes[5] > 0.5, true, () => this.handleAction('rt'));
+    this.checkEdge('lt', btn(6), true, () => this.handleAction('lt'));
+    this.checkEdge('rt', btn(7), true, () => this.handleAction('rt'));
 
     this.checkEdge('select', btn(8), false, () => this.handleAction('select'));
     this.checkEdge('start', btn(9), false, () => this.handleAction('start'));

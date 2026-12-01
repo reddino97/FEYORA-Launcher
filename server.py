@@ -79,6 +79,7 @@ DEFAULT_DATA = {
             "retroarch": {"emulator": "retroarch", "games_dir": "", "core": ""},
         },
         "ui_scale": 100,
+        "tile_layout": "landscape",
         "reduce_motion": False,
         "show_backdrop": True,
         "backdrop_strength": 100,
@@ -97,6 +98,7 @@ DEFAULT_DATA = {
     },
 
     "custom_games": [],
+    "emu_dlc_games": [],
     "sgdb_cache": {},
 }
 
@@ -243,7 +245,7 @@ def get_games():
             item["is_custom_cover"] = True
         else:
             item["is_custom_cover"] = False
-        item["cover_position"] = cover_positions.get(item["id"], {"x": 50, "y": 25})
+        item["cover_position"] = cover_positions.get(item["id"], {"x": 50, "y": 50})
         if item["id"] in custom_backgrounds and custom_backgrounds[item["id"]]:
             item["banner_url"] = custom_backgrounds[item["id"]]
             item["is_custom_background"] = True
@@ -262,7 +264,7 @@ def get_games():
             item["is_custom_cover"] = True
         else:
             item["is_custom_cover"] = False
-        item["cover_position"] = cover_positions.get(item["id"], {"x": 50, "y": 25})
+        item["cover_position"] = cover_positions.get(item["id"], {"x": 50, "y": 50})
         if item["id"] in custom_backgrounds and custom_backgrounds[item["id"]]:
             item["banner_url"] = custom_backgrounds[item["id"]]
             item["is_custom_background"] = True
@@ -411,10 +413,67 @@ EMU_HELPER_FILES = {
     "pcsx2_bios": {"label": "BIOS PlayStation 2 · PCSX2", "folder": "PCSX2/bios", "ext": {".bin"}, "limit": 32 * 1024 * 1024, "filename": None},
     "rpcs3_firmware": {"label": "Firmware PlayStation 3 · RPCS3", "folder": "RPCS3/firmware", "ext": {".pup"}, "limit": 512 * 1024 * 1024, "filename": "PS3UPDAT.PUP"},
     "cemu_keys": {"label": "File keys.txt · Cemu", "folder": "Cemu", "ext": {".txt"}, "limit": 2 * 1024 * 1024, "filename": "keys.txt"},
+    "retroarch_bios": {"label": "BIOS core RetroArch", "folder": "RetroArch/system", "ext": {".bin", ".rom", ".dat", ".zip"}, "limit": 128 * 1024 * 1024, "filename": None},
+    "dolphin_nand": {"label": "Backup NAND Wii · Dolphin (opzionale)", "folder": "Dolphin/nand", "ext": {".bin"}, "limit": 640 * 1024 * 1024, "filename": "nand.bin"},
 }
 
 
-def _helper_system_files_panel(token, language="it"):
+def _helper_system_file_statuses():
+    """Report whether uploaded user files are staged, placed, or need a manual step."""
+    integrations = {
+        "duckstation_bios": ("duckstation", "bios", {".bin"}),
+        "pcsx2_bios": ("pcsx2", "bios", {".bin"}),
+        "rpcs3_firmware": ("rpcs3", None, {".pup"}),
+        "cemu_keys": ("cemu", "", {".txt"}),
+        "retroarch_bios": ("retroarch", "system", {".bin", ".rom", ".dat", ".zip"}),
+        "dolphin_nand": ("dolphin", None, {".bin"}),
+    }
+    instructions = {
+        "duckstation_bios": ("DuckStation rileva i BIOS compatibili dalla cartella BIOS.", "DuckStation detects compatible BIOS files in its BIOS folder."),
+        "pcsx2_bios": ("Al primo avvio seleziona il BIOS rilevato nella procedura guidata di PCSX2.", "On first launch, select the detected BIOS in the PCSX2 setup wizard."),
+        "rpcs3_firmware": ("In RPCS3 scegli File → Install Firmware e seleziona il file ricevuto.", "In RPCS3, choose File → Install Firmware and select the received file."),
+        "cemu_keys": ("Le chiavi servono solo per alcuni formati Wii U, come WUD/WUX.", "Keys are only needed for some Wii U formats, such as WUD/WUX."),
+        "retroarch_bios": ("Copiato nella cartella system standard; alcuni core richiedono sottocartelle o un percorso diverso.", "Copied to the standard system folder; some cores require subfolders or a different path."),
+        "dolphin_nand": ("In Dolphin scegli Strumenti → Importa backup NAND BootMii. La NAND è opzionale per la maggior parte dei giochi.", "In Dolphin choose Tools → Import BootMii NAND Backup. NAND is optional for most games."),
+    }
+    statuses = {}
+    for kind, (emulator, target, extensions) in integrations.items():
+        spec = EMU_HELPER_FILES[kind]
+        staged_dir = os.path.join(paths.EMULATORS_DIR, "system-files", spec["folder"])
+        has_staged = bool(os.path.isdir(staged_dir) and any(
+            os.path.isfile(os.path.join(staged_dir, name))
+            and os.path.splitext(name)[1].lower() in extensions
+            for name in os.listdir(staged_dir)))
+        has_placed = False
+        if target is not None:
+            _install_dir, executable = _find_installed_executable(emulator)
+            if executable:
+                target_dir = os.path.join(os.path.dirname(executable), target)
+                has_placed = bool(os.path.isdir(target_dir) and any(
+                    os.path.isfile(os.path.join(target_dir, name))
+                    and os.path.splitext(name)[1].lower() in extensions
+                    for name in os.listdir(target_dir)))
+        if has_placed:
+            state = "ready"
+            detail = "File collocato. FEYORA non ne verifica la validità. " + instructions[kind][0]
+            detail_en = "File placed. FEYORA does not validate its contents. " + instructions[kind][1]
+        elif has_staged and target is None:
+            state = "manual"
+            detail = "File ricevuto da FEYORA. " + instructions[kind][0]
+            detail_en = "File received by FEYORA. " + instructions[kind][1]
+        elif has_staged:
+            state = "received"
+            detail = "File ricevuto; verrà copiato quando l’emulatore sarà installato. " + instructions[kind][0]
+            detail_en = "File received; it will be copied when the emulator is installed. " + instructions[kind][1]
+        else:
+            state = "missing"
+            detail = "Non ancora inviato. " + instructions[kind][0]
+            detail_en = "Not sent yet. " + instructions[kind][1]
+        statuses[kind] = {"state": state, "detail": detail, "detail_en": detail_en}
+    return statuses
+
+
+def _helper_system_files_panel_base(token, language="it"):
     english = not str(language).lower().startswith("it")
     tr = (lambda it, en: en) if english else (lambda it, en: it)
     options = "".join(
@@ -430,6 +489,120 @@ def _helper_system_files_panel(token, language="it"):
 emuFileKinds.addEventListener('change',()=>{{emuFileInput.value='';emuFileInput.accept=emuFileKinds.selectedOptions[0].dataset.accept;}});
 emuFileInput.accept=emuFileKinds.selectedOptions[0].dataset.accept;
 emuUploadButton.addEventListener('click',async()=>{{const file=emuFileInput.files[0];if(!file){{emuUploadStatus.textContent={json.dumps(tr("Seleziona prima un file.", "Choose a file first."), ensure_ascii=False)};return;}}emuUploadButton.disabled=true;emuUploadStatus.textContent={json.dumps(tr("Trasferimento in corso…", "Transferring…"), ensure_ascii=False)};try{{const query=new URLSearchParams({{kind:emuFileKinds.value,filename:file.name}});const response=await fetch('/emu/upload/{token}?'+query,{{method:'POST',headers:{{'Content-Type':'application/octet-stream'}},body:file}});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Upload failed');emuUploadStatus.textContent=result.message+' '+result.path;emuFileInput.value='';}}catch(error){{emuUploadStatus.textContent=error.message||{json.dumps(tr("Invio non riuscito.", "Transfer failed."), ensure_ascii=False)};}}finally{{emuUploadButton.disabled=false;}}}});</script></section>'''
+
+
+def _helper_system_files_panel(token, language="it"):
+    english = not str(language).lower().startswith("it")
+    tr = (lambda it, en: en) if english else (lambda it, en: it)
+    state_labels = {"ready": tr("File collocato", "File placed"),
+                    "received": tr("Ricevuto · attende installazione", "Received · waiting for install"),
+                    "manual": tr("Ricevuto · serve un passaggio", "Received · one step remains"),
+                    "missing": tr("Da inviare", "Not sent yet")}
+    statuses = _helper_system_file_statuses()
+    cards = "".join(
+        f'<article class="system-file-status"><div><strong>{html.escape(EMU_HELPER_FILES[kind]["label"])}</strong>'
+        f'<span class="state-pill {"connected" if status["state"] == "ready" else "pending" if status["state"] in ("received", "manual") else ""}" data-system-file-state="{kind}">{html.escape(state_labels[status["state"]])}</span></div>'
+        f'<p data-system-file-detail="{kind}">{html.escape(status["detail_en"] if english else status["detail"])}</p></article>'
+        for kind, status in statuses.items()
+    )
+    panel = _helper_system_files_panel_base(token, language)
+    panel = panel.replace("sul tuo PC", "sul dispositivo", 1).replace(
+        "on your PC", "on this device", 1)
+    panel = panel.replace('<label for="emu-file-kind">',
+                          '<div class="system-file-status-list" aria-live="polite">' + cards + '</div><label for="emu-file-kind">', 1)
+    labels_json = json.dumps(state_labels, ensure_ascii=False)
+    initializer = (
+        "const helperEnglish=" + ("true" if english else "false") + ";"
+        "const emuSystemFileLabels=" + labels_json + ";"
+        "function updateEmuSystemFileStatuses(statuses){for(const [kind,status] of Object.entries(statuses||{})){"
+        "const pill=document.querySelector('[data-system-file-state=\\\"'+kind+'\\\"]');"
+        "const detail=document.querySelector('[data-system-file-detail=\\\"'+kind+'\\\"]');"
+        "if(pill){pill.textContent=emuSystemFileLabels[status.state]||status.state;"
+        "pill.classList.toggle('connected',status.state==='ready');"
+        "pill.classList.toggle('pending',status.state==='received'||status.state==='manual');}"
+        "if(detail)detail.textContent=(helperEnglish?status.detail_en:status.detail)||'';}}"
+    )
+    panel = panel.replace("const emuFileKinds=", initializer + "const emuFileKinds=", 1)
+    panel = panel.replace("emuUploadStatus.textContent=result.message+' '+result.path;",
+                          "emuUploadStatus.textContent=result.message;updateEmuSystemFileStatuses(result.statuses);", 1)
+    style = '<style>.system-file-status-list{display:grid;gap:10px;margin:16px 0}.system-file-status{padding:13px;border:1px solid #343943;border-radius:12px;background:#171a22}.system-file-status>div{display:flex;align-items:center;justify-content:space-between;gap:10px}.system-file-status strong{font-size:13px}.system-file-status p{margin:8px 0 0;font-size:12px}.system-file-status .state-pill{flex:none}</style>'
+    return panel.replace('<section class="key-panel system-files">',
+                         '<section class="key-panel system-files">' + style, 1)
+
+
+def _helper_remote_control_panel(token, language="it"):
+    english = not str(language).lower().startswith("it")
+    tr = (lambda it, en: en) if english else (lambda it, en: it)
+    pair = _steam_pair_is_current(token)
+    active = bool(pair and pair.get("remote_enabled"))
+    text = {
+        "title": tr("Telecomando PC", "PC remote control"),
+        "description": tr("Il touchpad muove il puntatore del PC; puoi scrivere nell’applicazione attiva. Usalo solo su una rete fidata.", "The touchpad moves the PC pointer; typing goes to the active app. Use only on a trusted network."),
+        "enable": tr("Attiva telecomando", "Enable remote control"),
+        "disable": tr("Disconnetti", "Disconnect"),
+        "hold": tr("Tieni premuto clic sinistro", "Hold left button"),
+        "release": tr("Rilascia clic sinistro", "Release left button"),
+        "ready": tr("Controllo attivo · tocca per muovere e premi per trascinare.", "Control active · touch to move and hold to drag."),
+        "off": tr("Controllo disattivato", "Control is off"),
+        "starting": tr("Attivazione…", "Enabling…"),
+        "error": tr("Connessione non riuscita. Riprova.", "Connection failed. Try again."),
+        "pad": tr("Touchpad", "Touchpad"),
+        "right": tr("Clic destro", "Right click"),
+        "up": tr("Scorri su", "Scroll up"),
+        "down": tr("Scorri giù", "Scroll down"),
+        "keyboard": tr("Tastiera", "Keyboard"),
+        "placeholder": tr("Scrivi qui…", "Type here…"),
+        "send": tr("Invia", "Send"),
+        "enter": tr("Invio", "Enter"),
+        "tab": "Tab",
+        "backspace": tr("Cancella", "Backspace"),
+        "escape": "Esc",
+    }
+    labels = json.dumps(text, ensure_ascii=False)
+    token_json = json.dumps(token)
+    initial = "true" if active else "false"
+    return '''<section class="remote-panel" aria-labelledby="remote-title">
+<style>
+.remote-panel{margin-top:18px;padding:20px;border:1px solid #454957;border-radius:16px;background:#11141b}
+.remote-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.remote-head h2{margin:0}.remote-state{color:#a5a5b2;font-size:12px}.remote-state.on{color:#9de2b3}
+.remote-panel button{width:auto;min-width:88px;margin:0;padding:10px 14px}
+.remote-pad{height:190px;margin:14px 0 10px;border:1px solid #555b6b;border-radius:15px;background:linear-gradient(145deg,#222631,#171a22);display:grid;place-items:center;color:#c8bfff;touch-action:none;user-select:none;-webkit-user-select:none}
+.remote-buttons{display:flex;gap:8px;flex-wrap:wrap}.remote-keys{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.remote-keyform{display:flex;gap:8px;align-items:stretch;margin-top:14px}.remote-keyform input{min-width:0;flex:1;margin:0}
+.remote-note{font-size:12px;margin:10px 0 0}.remote-panel [hidden]{display:none!important}
+</style>
+<div class="remote-head"><div><h2 id="remote-title">__TITLE__</h2><p class="remote-note">__DESCRIPTION__</p></div><div><span id="remote-state" class="remote-state">__STATE__</span><button id="remote-toggle" type="button" class="secondary">__TOGGLE__</button></div></div>
+<div id="remote-controls" hidden>
+<div id="remote-pad" class="remote-pad" role="application" aria-label="__PAD__"><span>▦ &nbsp; __PAD__</span></div>
+<div class="remote-buttons"><button type="button" data-remote-click="right">__RIGHT__</button><button type="button" id="remote-left-hold">__HOLD__</button><button type="button" data-remote-wheel="120">__UP__</button><button type="button" data-remote-wheel="-120">__DOWN__</button></div>
+<form id="remote-keyform" class="remote-keyform"><input id="remote-text" type="text" inputmode="text" autocomplete="off" autocapitalize="off" placeholder="__PLACEHOLDER__" maxlength="256"><button type="submit">__SEND__</button></form>
+<div class="remote-keys"><button type="button" data-remote-key="ENTER">__ENTER__</button><button type="button" data-remote-key="TAB">__TAB__</button><button type="button" data-remote-key="BACKSPACE">__BACKSPACE__</button><button type="button" data-remote-key="ESC">__ESCAPE__</button></div>
+</div>
+<script>
+(()=>{
+const token=__TOKEN__, labels=__LABELS__, toggle=document.getElementById('remote-toggle'), state=document.getElementById('remote-state'), controls=document.getElementById('remote-controls'), pad=document.getElementById('remote-pad');
+let enabled=__ACTIVE__, pointer=null, lastX=0, lastY=0, pointerMoved=false, leftHeld=false, queue=Promise.resolve(), pending={dx:0,dy:0}, moveTimer=0;
+function render(){controls.hidden=!enabled;toggle.textContent=enabled?labels.disable:labels.enable;state.textContent=enabled?labels.ready:labels.off;state.classList.toggle('on',enabled);document.getElementById('remote-left-hold').textContent=leftHeld?labels.release:labels.hold}
+function send(action,data={}){queue=queue.then(async()=>{const response=await fetch('/remote/'+action+'/'+token,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(data)});if(!response.ok)throw new Error('remote');return response.json()}).catch(()=>{state.textContent=labels.error;state.classList.remove('on');return {ok:false}});return queue}
+function setEnabled(value){enabled=value;render()}
+toggle.addEventListener('click',async()=>{toggle.disabled=true;state.textContent=labels.starting;try{if(enabled&&pointer!==null)cancelPointer();const result=await send(enabled?'disable':'enable');if(!result.ok)throw new Error('remote');leftHeld=false;setEnabled(!enabled)}catch(_){state.textContent=labels.error}finally{toggle.disabled=false}});
+function flushMove(){moveTimer=0;if(!pending.dx&&!pending.dy)return;const data={type:'mouse_move',dx:pending.dx,dy:pending.dy};pending={dx:0,dy:0};send('input',data)}
+function move(dx,dy){pending.dx=Math.max(-120,Math.min(120,pending.dx+dx));pending.dy=Math.max(-120,Math.min(120,pending.dy+dy));if(!moveTimer)moveTimer=setTimeout(flushMove,28)}
+pad.addEventListener('pointerdown',event=>{if(!enabled)return;event.preventDefault();pointer=event.pointerId;pointerMoved=false;lastX=event.clientX;lastY=event.clientY;try{pad.setPointerCapture(pointer)}catch(_){}});
+pad.addEventListener('pointermove',event=>{if(!enabled||pointer!==event.pointerId)return;event.preventDefault();const dx=event.clientX-lastX,dy=event.clientY-lastY;lastX=event.clientX;lastY=event.clientY;if(Math.abs(dx)+Math.abs(dy)>2)pointerMoved=true;if(pointerMoved)move(Math.round(dx*1.6),Math.round(dy*1.6))});
+function cancelPointer(){if(pointer!==null){if(moveTimer)flushMove();pointer=null}}
+function releasePointer(event){if(pointer!==null&&(!event||event.pointerId===pointer)){const shouldClick=!pointerMoved&&!leftHeld;cancelPointer();if(shouldClick)send('input',{type:'mouse_button',button:'left',down:true}).then(result=>result.ok&&send('input',{type:'mouse_button',button:'left',down:false}))}}
+pad.addEventListener('pointerup',releasePointer);pad.addEventListener('pointercancel',cancelPointer);window.addEventListener('blur',cancelPointer);
+document.getElementById('remote-left-hold').addEventListener('click',async()=>{if(!enabled)return;const next=!leftHeld;const result=await send('input',{type:'mouse_button',button:'left',down:next});if(result.ok){leftHeld=next;render()}});
+document.querySelector('[data-remote-click="right"]').addEventListener('click',()=>{if(enabled)send('input',{type:'mouse_button',button:'right',down:true}).then(()=>send('input',{type:'mouse_button',button:'right',down:false}))});
+document.querySelectorAll('[data-remote-wheel]').forEach(button=>button.addEventListener('click',()=>{if(enabled)send('input',{type:'wheel',delta:Number(button.dataset.remoteWheel)})}));
+document.querySelectorAll('[data-remote-key]').forEach(button=>button.addEventListener('click',()=>{if(enabled)send('input',{type:'key',key:button.dataset.remoteKey})}));
+document.getElementById('remote-keyform').addEventListener('submit',event=>{event.preventDefault();const input=document.getElementById('remote-text'),value=input.value;if(enabled&&value){send('input',{type:'type_text',text:value});input.value='';input.blur()}});
+render();
+})();
+</script>
+</section>'''.replace("__TITLE__", html.escape(text["title"])).replace("__DESCRIPTION__", html.escape(text["description"])).replace("__STATE__", html.escape(text["ready"] if active else text["off"])).replace("__TOGGLE__", html.escape(text["disable"] if active else text["enable"])).replace("__HOLD__", html.escape(text["hold"])).replace("__PAD__", html.escape(text["pad"])).replace("__RIGHT__", html.escape(text["right"])).replace("__UP__", html.escape(text["up"])).replace("__DOWN__", html.escape(text["down"])).replace("__PLACEHOLDER__", html.escape(text["placeholder"], quote=True)).replace("__SEND__", html.escape(text["send"])).replace("__ENTER__", html.escape(text["enter"])).replace("__TAB__", html.escape(text["tab"])).replace("__BACKSPACE__", html.escape(text["backspace"])).replace("__ESCAPE__", html.escape(text["escape"])).replace("__TOKEN__", token_json).replace("__LABELS__", labels).replace("__ACTIVE__", initial)
 
 
 def _emulator_paths(platform: str):
@@ -458,6 +631,7 @@ def _integrate_staged_emulator_files(emulator: str, install_dir: str):
         "duckstation": ("DuckStation/bios", "bios", True),
         "pcsx2": ("PCSX2/bios", "bios", True),
         "cemu": ("Cemu", "", False),
+        "retroarch": ("RetroArch/system", "system", False),
     }
     integration = integrations.get(emulator)
     if not integration or not os.path.isdir(install_dir):
@@ -571,7 +745,7 @@ def _emulator_game_by_id(data: Dict[str, Any], game_id: str):
             "sgdb_done": bool(cache),
             "art_style": "waves",
             "palette": ["#252044", "#44335f", "#dc9a57", "#f4d49b"],
-            "cover_position": data.get("cover_positions", {}).get(game_id, {"x": 50, "y": 25}),
+            "cover_position": data.get("cover_positions", {}).get(game_id, {"x": 50, "y": 50}),
         }
     return None
 
@@ -611,10 +785,10 @@ def _safe_extract_emulator(archive_path: str, destination: str):
         raise ValueError("L'archivio ufficiale non contiene l'eseguibile Windows di DuckStation.")
 
 
-def _install_duckstation():
+def _install_duckstation(force_update=False):
     with _emu_install_lock:
         install_dir, executable = _duckstation_paths()
-        if executable:
+        if executable and not force_update:
             return install_dir, executable
 
         os.makedirs(paths.EMULATORS_DIR, exist_ok=True)
@@ -666,9 +840,12 @@ def _install_duckstation():
                 raise ValueError("Il checksum del pacchetto DuckStation non corrisponde: download scartato.")
             os.makedirs(extract_path, exist_ok=True)
             _safe_extract_emulator(archive_path, extract_path)
-            if os.path.exists(install_dir):
+            if os.path.isdir(install_dir) and executable:
+                shutil.copytree(extract_path, install_dir, dirs_exist_ok=True)
+            elif os.path.exists(install_dir):
                 raise RuntimeError("La cartella DuckStation esiste già ma l'eseguibile non è stato trovato.")
-            os.replace(extract_path, install_dir)
+            else:
+                os.replace(extract_path, install_dir)
 
         install_dir, executable = _duckstation_paths()
         if not executable:
@@ -814,17 +991,17 @@ def _resolve_emulator_package(emulator: str):
     raise ValueError("Download non configurato per questo emulatore.")
 
 
-def _install_emulator(platform: str):
+def _install_emulator(platform: str, force_update=False):
     spec = EMU_PLATFORMS.get(platform)
     if not spec:
         raise ValueError("Piattaforma emulata non supportata.")
     emulator = spec["emulator"]
     if emulator == "duckstation":
-        return _install_duckstation()
+        return _install_duckstation(force_update=force_update)
 
     with _emu_install_lock:
         install_dir, executable = _find_installed_executable(emulator)
-        if executable:
+        if executable and not force_update:
             return install_dir, executable
         package = _resolve_emulator_package(emulator)
         parsed_url = urllib.parse.urlparse(package["url"])
@@ -866,9 +1043,12 @@ def _install_emulator(platform: str):
             if not any(filename.casefold() == executable_name.casefold()
                        for _root, _dirs, files in os.walk(extract_path) for filename in files):
                 raise ValueError(f"Il pacchetto ufficiale non contiene {executable_name}.")
-            if os.path.exists(install_dir):
+            if os.path.isdir(install_dir) and executable:
+                shutil.copytree(extract_path, install_dir, dirs_exist_ok=True)
+            elif os.path.exists(install_dir):
                 raise RuntimeError(f"La cartella {EMU_EXECUTABLES[emulator][0]} esiste già ma l'eseguibile non è stato trovato.")
-            os.replace(extract_path, install_dir)
+            else:
+                os.replace(extract_path, install_dir)
 
         install_dir, executable = _find_installed_executable(emulator)
         if not executable:
@@ -921,7 +1101,8 @@ def emulator_games(platform: str = "ps1"):
                 dirs[:] = [name for name in dirs if not os.path.islink(os.path.join(root, name))]
                 for filename in filenames:
                     path = os.path.join(root, filename)
-                    if os.path.islink(path) or os.path.splitext(filename)[1].lower() not in supported:
+                    if (os.path.islink(path) or os.path.splitext(filename)[1].lower() not in supported
+                            or _is_emu_addon_file(path, games_dir)):
                         continue
                     game_id = os.path.normcase(os.path.realpath(path))
                     cache = sgdb_cache.get(game_id) or {}
@@ -940,7 +1121,7 @@ def emulator_games(platform: str = "ps1"):
                         "sgdb_done": bool(cache),
                         "art_style": "waves",
                         "palette": ["#252044", "#44335f", "#dc9a57", "#f4d49b"],
-                        "cover_position": data.get("cover_positions", {}).get(game_id, {"x": 50, "y": 25}),
+                        "cover_position": data.get("cover_positions", {}).get(game_id, {"x": 50, "y": 50}),
                     })
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Impossibile leggere la cartella giochi: {exc}")
@@ -949,15 +1130,54 @@ def emulator_games(platform: str = "ps1"):
             "core": selected_core["id"] if selected_core else ""}
 
 
+def _is_emu_addon_file(path: str, games_dir: str) -> bool:
+    """Hide separately dumped DLC/add-on files from the playable game grid."""
+    relative = os.path.relpath(path, games_dir)
+    parts = [part.casefold() for part in relative.replace("\\", "/").split("/")]
+    if any(part in {"dlc", "add-ons", "addons", "expansions"} for part in parts[:-1]):
+        return True
+    stem = os.path.splitext(parts[-1])[0]
+    return bool(re.search(r"(?<![a-z0-9])(?:dlc|add[\s_-]?on|expansion)(?![a-z0-9])", stem))
+
+
 @app.get("/api/emu/all-games")
 def emulator_all_games():
     """Return every configured emulator game in one shared library."""
+    data = load_data()
+    dlc_games = set(data.get("emu_dlc_games", []))
     games = []
     for platform in EMU_PLATFORMS:
         result = emulator_games(platform)
-        games.extend(result["games"])
+        games.extend(game for game in result["games"] if game.get("id") not in dlc_games)
     games.sort(key=lambda game: (game["name"].casefold(), game["platform_label"].casefold()))
     return {"games": games, "platforms": list(EMU_PLATFORMS)}
+
+
+@app.post("/api/emu/dlc")
+def emulator_set_dlc(payload: Dict[str, Any] = Body(...)):
+    """Hide a scanned emulator title identified by the user as DLC."""
+    game_id = str(payload.get("id") or "")
+    is_dlc = payload.get("dlc")
+    if not game_id or len(game_id) > 4096 or not isinstance(is_dlc, bool):
+        raise HTTPException(status_code=400, detail="Titolo o stato DLC non valido.")
+
+    game = None
+    for platform in EMU_PLATFORMS:
+        game = next((item for item in emulator_games(platform)["games"] if item["id"] == game_id), None)
+        if game:
+            break
+    if not game:
+        raise HTTPException(status_code=404, detail="Il titolo non è presente nelle cartelle degli emulatori.")
+
+    data = load_data()
+    dlc_games = set(data.get("emu_dlc_games", []))
+    if is_dlc:
+        dlc_games.add(game_id)
+    else:
+        dlc_games.discard(game_id)
+    data["emu_dlc_games"] = sorted(dlc_games)
+    save_data(data)
+    return {"status": "ok", "id": game_id, "dlc": is_dlc, "name": game["name"]}
 
 
 @app.post("/api/emu/launch")
@@ -1124,6 +1344,27 @@ def emulator_install(payload: Optional[Dict[str, Any]] = None):
             "installed": True, "install_dir": install_dir, "executable": executable}
 
 
+@app.post("/api/emu/update")
+def emulator_update(payload: Optional[Dict[str, Any]] = None):
+    payload = payload or {}
+    platform = str(payload.get("platform") or "ps1")
+    if platform not in EMU_PLATFORMS:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    _install_dir, executable = _emulator_paths(platform)
+    if not executable:
+        raise HTTPException(status_code=400, detail="Questo emulatore non risulta installato.")
+    try:
+        install_dir, executable = _install_emulator(platform, force_update=True)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=502, detail=f"Download {EMU_PLATFORMS[platform]['emulator']} non riuscito: {exc}")
+    except (ValueError, zipfile.BadZipFile) as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Aggiornamento {EMU_PLATFORMS[platform]['emulator']} non riuscito: {exc}")
+    return {"ok": True, "platform": platform, "emulator": EMU_PLATFORMS[platform]["emulator"],
+            "updated": True, "install_dir": install_dir, "executable": executable}
+
+
 # Steam owned games are held only in memory; credentials remain in FEYORA's local settings.
 _steam_library_cache = {"at": 0, "steam_id": "", "games": []}
 _steam_setup_lock = threading.RLock()
@@ -1210,7 +1451,81 @@ def _steam_pair_origin_allowed(origin, pair, *, method="", path=""):
         f"/epic/start/{pair.get('token', '')}",
         f"/epic/submit/{pair.get('token', '')}",
         f"/emu/upload/{pair.get('token', '')}",
+        f"/remote/enable/{pair.get('token', '')}",
+        f"/remote/disable/{pair.get('token', '')}",
+        f"/remote/input/{pair.get('token', '')}",
     }
+
+
+_REMOTE_KEY_CODES = {
+    "ENTER": 0x0D, "BACKSPACE": 0x08, "TAB": 0x09, "ESC": 0x1B,
+    "SPACE": 0x20, "LEFT": 0x25, "UP": 0x26, "RIGHT": 0x27,
+    "DOWN": 0x28,
+}
+
+
+def _steam_remote_validate_event(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Input remoto non valido.")
+    event_type = payload.get("type")
+    if event_type == "mouse_move":
+        dx, dy = payload.get("dx"), payload.get("dy")
+        if type(dx) is not int or type(dy) is not int or abs(dx) > 120 or abs(dy) > 120:
+            raise ValueError("Movimento del mouse non valido.")
+        return {"type": event_type, "dx": dx, "dy": dy}
+    if event_type == "mouse_button":
+        button, down = payload.get("button"), payload.get("down")
+        if button not in ("left", "right") or type(down) is not bool:
+            raise ValueError("Pulsante del mouse non valido.")
+        return {"type": event_type, "button": button, "down": down}
+    if event_type == "wheel":
+        delta = payload.get("delta")
+        if type(delta) is not int or delta not in (-120, 120):
+            raise ValueError("Scorrimento non valido.")
+        return {"type": event_type, "delta": delta}
+    if event_type == "type_text":
+        value = payload.get("text")
+        if (not isinstance(value, str) or len(value) > 256
+                or any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in value)):
+            raise ValueError("Testo remoto non valido o troppo lungo.")
+        return {"type": event_type, "text": value}
+    if event_type == "key":
+        key = payload.get("key")
+        if key not in _REMOTE_KEY_CODES:
+            raise ValueError("Tasto remoto non consentito.")
+        return {"type": event_type, "key": key}
+    raise ValueError("Tipo di input remoto non consentito.")
+
+
+def _windows_remote_input(event):
+    if sys.platform != "win32":
+        raise RuntimeError("Il controllo remoto del PC è disponibile solo su Windows.")
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    event_type = event["type"]
+    if event_type == "mouse_move":
+        user32.mouse_event(0x0001, event["dx"], event["dy"], 0, 0)  # MOUSEEVENTF_MOVE, coordinate relative
+    elif event_type == "mouse_button":
+        flags = {("left", True): 0x0002, ("left", False): 0x0004,
+                 ("right", True): 0x0008, ("right", False): 0x0010}
+        user32.mouse_event(flags[(event["button"], event["down"])], 0, 0, 0, 0)
+    elif event_type == "wheel":
+        user32.mouse_event(0x0800, 0, 0, event["delta"] & 0xFFFFFFFF, 0)  # MOUSEEVENTF_WHEEL
+    elif event_type == "key":
+        code = _REMOTE_KEY_CODES[event["key"]]
+        user32.keybd_event(code, 0, 0, 0)
+        user32.keybd_event(code, 0, 0x0002, 0)  # KEYEVENTF_KEYUP
+    elif event_type == "type_text":
+        for char in event["text"]:
+            codepoint = ord(char)
+            units = ([codepoint] if codepoint <= 0xFFFF else [
+                0xD800 + ((codepoint - 0x10000) >> 10),
+                0xDC00 + ((codepoint - 0x10000) & 0x3FF),
+            ])
+            for unit in units:
+                user32.keybd_event(0xE7, unit, 0x0004, 0)  # VK_PACKET, KEYEVENTF_UNICODE
+                user32.keybd_event(0xE7, unit, 0x0006, 0)  # Unicode key-up
 
 
 def _steam_pair_stop(token=None):
@@ -1220,6 +1535,14 @@ def _steam_pair_stop(token=None):
         if not pair or (token and not secrets.compare_digest(pair.get("token", ""), str(token))):
             return
         _steam_setup = None
+        release_mouse = bool(pair.get("remote_mouse_down"))
+        pair["remote_mouse_down"] = False
+        pair["remote_enabled"] = False
+    if release_mouse and sys.platform == "win32":
+        try:
+            _windows_remote_input({"type": "mouse_button", "button": "left", "down": False})
+        except Exception:
+            pass
     pair["server"].should_exit = True
     try:
         pair["socket"].close()
@@ -1255,6 +1578,64 @@ async def steam_pair_guard(request: Request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
     return response
+
+
+@steam_pair_app.post("/remote/enable/{token}")
+def helper_remote_enable(token: str):
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    if sys.platform != "win32":
+        raise HTTPException(status_code=501, detail="Il controllo remoto del PC è disponibile solo su Windows.")
+    with _steam_setup_lock:
+        pair["remote_enabled"] = True
+        pair["remote_window_started"] = time.monotonic()
+        pair["remote_request_count"] = 0
+    return {"ok": True, "enabled": True}
+
+
+@steam_pair_app.post("/remote/disable/{token}")
+def helper_remote_disable(token: str):
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    with _steam_setup_lock:
+        pair["remote_enabled"] = False
+        release_mouse = bool(pair.get("remote_mouse_down"))
+        pair["remote_mouse_down"] = False
+    if release_mouse and sys.platform == "win32":
+        _windows_remote_input({"type": "mouse_button", "button": "left", "down": False})
+    return {"ok": True, "enabled": False}
+
+
+@steam_pair_app.post("/remote/input/{token}")
+def helper_remote_input(token: str, payload: Dict[str, Any] = Body(...)):
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    try:
+        event = _steam_remote_validate_event(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    with _steam_setup_lock:
+        if _steam_setup is not pair or not pair.get("remote_enabled"):
+            raise HTTPException(status_code=403, detail="Attiva prima il telecomando nella pagina FEYORA Helper.")
+        now = time.monotonic()
+        if now - pair.get("remote_window_started", now) >= 1:
+            pair["remote_window_started"] = now
+            pair["remote_request_count"] = 0
+        if pair.get("remote_request_count", 0) >= 60:
+            raise HTTPException(status_code=429, detail="Telecomando temporaneamente limitato. Riprova tra poco.")
+        pair["remote_request_count"] = pair.get("remote_request_count", 0) + 1
+        try:
+            _windows_remote_input(event)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=501, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Impossibile inviare l’input al PC.") from exc
+        if event["type"] == "mouse_button" and event["button"] == "left":
+            pair["remote_mouse_down"] = event["down"]
+    return {"ok": True}
 
 
 def _feyora_helper_page(token, language="it", message="", epic_login_url=""):
@@ -1326,7 +1707,7 @@ a:active,button:not(:disabled):active {{ transform: scale(.985); }}
 <article class="store"><div class="store-head"><h2>Steam</h2><span class="state-pill {'connected' if steam_connected else 'pending' if steam_verified else ''}">{steam_state}</span></div><p>{tr("Collega il tuo account Steam e abilita la libreria.", "Connect your Steam account and enable its library.")}</p>{steam_action}</article>
 <article class="store"><div class="store-head"><h2>Epic Games</h2><span class="state-pill {'connected' if epic_connected else ''}">{epic_state}</span></div><p>{epic_status}</p>{epic_action}</article>
 <article class="store"><div class="store-head"><h2>Xbox</h2><span class="state-pill">{tr("Non connesso", "Not connected")}</span></div><p>{xbox_status}</p><button type="button" disabled>{tr("Connetti a Xbox", "Connect to Xbox")}</button></article>
-</section>{key_form}{_helper_system_files_panel(token, language)}<p class="footnote">{tr("Puoi chiudere questa pagina dopo aver completato la configurazione.", "You can close this page after completing setup.")}</p></main></body></html>"""
+</section>{_helper_remote_control_panel(token, language)}{key_form}{_helper_system_files_panel(token, language)}<p class="footnote">{tr("Puoi chiudere questa pagina dopo aver completato la configurazione.", "You can close this page after completing setup.")}</p></main></body></html>"""
 
 
 @steam_pair_app.post("/emu/upload/{token}")
@@ -1381,6 +1762,7 @@ async def helper_upload_system_file(token: str, request: Request):
         raise
     emulator_for_kind = {
         "duckstation_bios": "duckstation", "pcsx2_bios": "pcsx2", "cemu_keys": "cemu",
+        "retroarch_bios": "retroarch",
     }.get(kind)
     integrated = False
     if emulator_for_kind:
@@ -1408,7 +1790,8 @@ async def helper_upload_system_file(token: str, request: Request):
             message = "Firmware received. RPCS3 still requires manual installation from its File menu."
         elif kind == "pcsx2_bios":
             message += " Select the detected BIOS in the first-run wizard."
-    return {"ok": True, "message": message, "path": target_path, "size": total, "integrated": integrated}
+    return {"ok": True, "message": message, "path": target_path, "size": total,
+            "integrated": integrated, "statuses": _helper_system_file_statuses()}
 
 
 def _steam_connect_page(token, language="it", message=""):
@@ -1599,6 +1982,8 @@ def steam_setup_start():
     }
     pair = {"token": token, "ip": ip, "network": network, "port": port, "base_url": base_url,
             "expires": time.time() + 600, "status": "waiting", "steam_id": "", "nonces": set(),
+            "remote_enabled": False, "remote_mouse_down": False,
+            "remote_window_started": time.monotonic(), "remote_request_count": 0,
             "existing_accounts": existing_accounts, "key_attempts": 0, "completed_at": 0,
             "server": pair_server, "socket": sock}
     with _steam_setup_lock:
@@ -1948,7 +2333,7 @@ def get_game_cover_options(id: str = Query(...)):
         "id": id,
         "name": game_name,
         "current_cover": current_cover,
-        "cover_position": data.get("cover_positions", {}).get(id, {"x": 50, "y": 25}),
+        "cover_position": data.get("cover_positions", {}).get(id, {"x": 50, "y": 50}),
         "is_custom": is_custom,
         "default_cover": default_cover,
         "current_background": current_background,

@@ -13,9 +13,21 @@
 <body class="font-body-md text-body-md text-on-surface select-none antialiased min-h-screen flex flex-col justify-between overflow-x-hidden">
 <div id="app" class="relative min-h-screen flex flex-col justify-between overflow-hidden">
 
+  <!-- Sfondo condiviso da header e contenuto, fuori dai pannelli che lo ritaglierebbero. -->
+  <div class="fixed inset-0 pointer-events-none -z-20 overflow-hidden" id="backdrop-container">
+    <div id="backdrop-layer-a" class="backdrop-layer active"></div>
+    <div id="backdrop-layer-b" class="backdrop-layer"></div>
+    <div id="backdrop-shade" class="absolute inset-0 backdrop-shade"></div>
+  </div>
+  <div id="ambient-canvas" class="fixed inset-0 pointer-events-none -z-10 overflow-hidden">
+    <div id="ambient-glow" class="absolute -top-40 -left-20 w-[950px] h-[800px] rounded-full blur-[140px] transition-all duration-700"></div>
+    <div class="absolute top-1/4 right-0 w-[600px] h-[600px] bg-secondary-container/15 rounded-full blur-[160px]"></div>
+    <div class="absolute -bottom-32 left-1/3 w-[800px] h-[500px] bg-tertiary-container/10 rounded-full blur-[130px]"></div>
+    <div class="absolute inset-0 opacity-[0.03] bg-[radial-gradient(rgb(var(--c-primary))_1px,transparent_1px)] [background-size:24px_24px]"></div>
+  </div>
+
   <!-- ==================== TOP NAVIGATION BAR ==================== -->
-  <header class="fixed top-0 left-0 right-0 z-50 pointer-events-auto app-header"
-          style="background: linear-gradient(to bottom, rgba(0,0,0,.96) 0%, rgba(0,0,0,.72) 52%, rgba(0,0,0,0) 100%);">
+  <header class="fixed top-0 left-0 right-0 z-50 pointer-events-auto app-header">
     <div class="h-20 w-full max-w-[1720px] mx-auto px-space-xl lg:px-margin-tv grid grid-cols-12 items-center">
 
       <div class="col-span-3 flex items-center gap-space-sm justify-start">
@@ -70,22 +82,6 @@
   <!-- ==================== MAIN VIEWPORT ==================== -->
   <main class="w-full pb-8 flex-1 flex flex-col justify-between relative min-h-screen pt-20">
     <div class="flex flex-col w-full relative overflow-hidden select-none min-h-[calc(100vh-4rem)] justify-between">
-
-      <!-- Dynamic Ambient Kinetic Canvas -->
-      <div class="absolute inset-0 pointer-events-none -z-10">
-        <div id="ambient-glow" class="absolute -top-40 -left-20 w-[950px] h-[800px] rounded-full blur-[140px] transition-all duration-700"></div>
-        <div class="absolute top-1/4 right-0 w-[600px] h-[600px] bg-secondary-container/15 rounded-full blur-[160px]"></div>
-        <div class="absolute -bottom-32 left-1/3 w-[800px] h-[500px] bg-tertiary-container/10 rounded-full blur-[130px]"></div>
-        <div class="absolute inset-0 opacity-[0.03] bg-[radial-gradient(rgb(var(--c-primary))_1px,transparent_1px)] [background-size:24px_24px]"></div>
-      </div>
-
-      <!-- Background Key Art Layer with Smooth Opacity Crossfade -->
-      <div class="fixed inset-0 pointer-events-none -z-20 overflow-hidden" id="backdrop-container">
-        <div id="backdrop-layer-a" class="backdrop-layer active"></div>
-        <div id="backdrop-layer-b" class="backdrop-layer"></div>
-        <div class="absolute inset-0 bg-gradient-to-t from-surface via-surface/70 to-surface/20"></div>
-        <div class="absolute inset-0 bg-gradient-to-r from-surface/85 via-surface/40 to-transparent"></div>
-      </div>
 
       <!-- Main Layout Container -->
       <div id="home-content" class="w-full px-space-xl lg:px-margin-tv max-w-[1720px] mx-auto flex flex-col justify-between pt-6 pb-8 min-h-[calc(100vh-5rem)] gap-space-xl">
@@ -159,6 +155,7 @@
           </div>
 
           <div id="hero-stats" class="w-full lg:w-96 flex flex-col gap-space-md bg-surface-container-low/75 backdrop-blur-2xl p-space-lg rounded-lg shadow-xl">
+            <div id="hero-stats-content" class="flex flex-col gap-space-md">
             <div class="flex items-center justify-between border-b border-outline-variant/15 pb-2">
               <div class="flex items-center gap-space-xs text-on-surface font-label-md text-label-md">
                 <span class="material-symbols-outlined text-[18px] text-primary">timer</span>
@@ -195,16 +192,13 @@
                 <span id="card-path-text" class="font-body-md text-body-md text-on-surface font-semibold truncate drop-shadow-sm">--</span>
               </div>
             </div>
+            </div>
           </div>
         </div>
 
         <!-- ===== LIBRERIA RAPIDA ===== -->
         <div id="carousel-section" class="flex flex-col gap-space-sm mt-4">
           <div class="flex items-center justify-between">
-            <div class="flex items-center gap-space-md">
-              <span id="lbl-library" class="font-headline-sm text-headline-sm text-on-surface font-bold uppercase tracking-wider" data-i18n="lib.title">Libreria rapida</span>
-              <span id="carousel-count-badge" class="font-label-md text-label-md text-on-surface-variant">0 titoli</span>
-            </div>
             <div class="flex items-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
               <span class="material-symbols-outlined text-[18px] text-primary">sort</span>
               <span id="sort-label" class="uppercase font-bold tracking-wider">Recenti</span>
@@ -321,21 +315,18 @@
 
       <!-- ==================== EMULATORI ==================== -->
       <section id="emu-page" class="hidden w-full px-space-xl lg:px-margin-tv max-w-[1720px] mx-auto pt-1 pb-4 flex flex-col gap-space-md">
-        <header class="flex items-center justify-between gap-space-md border-b border-outline-variant/15 pb-2">
-          <div class="flex flex-col gap-0.5"><div class="flex items-center gap-space-sm"><span class="material-symbols-outlined text-primary">sports_esports</span><h2 id="emu-library-title" class="font-headline-sm text-headline-sm text-on-surface font-bold uppercase tracking-wider">Libreria emulata</h2></div><span id="emu-art-status" class="font-label-md text-label-md text-on-surface-variant ml-8"></span></div>
-          <span id="emu-library-count" class="font-label-md text-label-md text-on-surface-variant">0 giochi</span>
-        </header>
-
         <div id="emu-grid" class="flex gap-gutter-sm p-4 -m-4 overflow-x-auto no-scrollbar"></div>
 
         <div id="emu-config" class="hidden flex flex-col gap-space-md w-full max-w-6xl mx-auto">
-          <div class="flex items-center justify-between gap-space-md">
+          <div class="emu-config-header flex items-center justify-between gap-space-md">
             <div><h2 class="font-headline-md text-headline-md text-on-surface font-bold">Gestione emulatori</h2><p id="emu-config-description" class="font-body-sm text-body-sm text-on-surface-variant">Installa un emulatore e aggiungi la cartella in cui tieni i tuoi giochi.</p></div>
             <button id="emu-config-close" data-f class="fbtn px-space-md py-space-sm rounded-full bg-surface-container-high text-on-surface font-label-lg font-bold">Torna alla libreria</button>
           </div>
           <section id="emu-manager-overview" class="flex flex-col gap-space-md w-full">
             <div class="flex items-center justify-between gap-space-sm"><div><h3 class="font-headline-sm text-headline-sm text-on-surface font-bold uppercase tracking-wide">Emulatori installati e disponibili</h3><p class="font-body-sm text-body-sm text-on-surface-variant">Dopo l’installazione, aggiungi la cartella dei giochi per importarli nella libreria.</p></div><span id="emu-manager-count" class="font-label-md text-label-md text-primary">9 piattaforme</span></div>
-            <div id="emu-manager-grid" class="emu-manager-grid"></div>
+            <div id="emu-manager-grid" class="emu-manager-grid">
+              <div id="emu-helper-card" class="emu-manager-card emu-helper-card" aria-live="polite"><div class="emu-helper-copy"><span class="material-symbols-outlined">qr_code_2</span><div><strong>FEYORA Helper</strong><span id="emu-helper-status">Preparazione del QR…</span></div></div><img id="emu-helper-qr" alt="QR per aprire FEYORA Helper" class="hidden"><a id="emu-helper-link" data-f target="_blank" rel="noopener noreferrer" class="hidden">Apri sul telefono</a></div>
+            </div>
           </section>
         </div>
       </section>
@@ -573,6 +564,7 @@
           <button id="md-cover-btn" class="px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer" data-i18n="det.cover">
             Cambia Copertina [X]
           </button>
+          <button id="md-dlc" class="hidden px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer">Segna come DLC</button>
           <button id="md-remove" class="hidden px-5 py-3 rounded-full bg-error/20 text-error font-label-md font-bold cursor-pointer" data-i18n="det.remove">
             Rimuovi dalla libreria
           </button>
@@ -637,10 +629,10 @@
   <div id="m-steam-setup" class="modal-overlay steam-qr-overlay" role="dialog" aria-modal="true" aria-label="FEYORA Helper">
     <div class="steam-qr-dialog">
       <div class="steam-qr-brand"><span class="material-symbols-outlined">hub</span><span>FEYORA Helper</span></div>
-      <h2 data-i18n="steamqr.title">Accedi con Steam</h2>
+      <h2 data-i18n="steamqr.title">Apri FEYORA Helper</h2>
       <p id="steam-setup-status" class="steam-qr-status font-body-md text-on-surface-variant mt-3" data-i18n="owned.setup_starting">Preparazione accesso sicuro…</p>
       <div class="steam-qr-frame"><img id="steam-setup-qr" alt="QR per aprire la pagina locale FEYORA"></div>
-      <p class="steam-qr-instructions" data-i18n="steamqr.instructions">Scansiona il codice con il telefono. I due dispositivi devono essere sulla stessa rete Wi-Fi.</p>
+      <p class="steam-qr-instructions">Scansiona il QR per collegarti a FEYORA Helper. Telefono e PC devono essere sulla stessa rete Wi-Fi.</p>
       <a id="steam-setup-link" class="steam-qr-link" target="_blank" rel="noopener noreferrer"></a>
       <div id="steam-setup-keybox" class="hidden w-full mt-4">
         <label for="steam-setup-key" class="font-body-sm text-on-surface" data-i18n="owned.api_key">Chiave Web API Steam</label>
