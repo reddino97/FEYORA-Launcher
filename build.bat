@@ -32,13 +32,42 @@ echo === [1/3] Installo le dipendenze ===
 if errorlevel 1 goto :fail
 
 echo.
-echo === [2/3] Creo l'exe con PyInstaller ===
+echo === [2/4] Compilo l'integrazione Discord opzionale ===
+set "DISCORD_SDK_ROOT=%DISCORD_SOCIAL_SDK_ROOT%"
+if not defined DISCORD_SDK_ROOT if exist "%LOCALAPPDATA%\FEYORA\dependencies\discord-social-sdk\1.11.24259\discord_social_sdk\include\discordpp.h" set "DISCORD_SDK_ROOT=%LOCALAPPDATA%\FEYORA\dependencies\discord-social-sdk\1.11.24259\discord_social_sdk"
+set "DISCORD_BRIDGE_ENABLED="
+if "%FEYORA_DISCORD_SOCIAL_ENABLED%"=="1" (
+    if defined DISCORD_SDK_ROOT (
+        call scripts\build_discord_bridge.bat "%DISCORD_SDK_ROOT%"
+        if errorlevel 1 goto :fail
+        set "DISCORD_BRIDGE_ENABLED=1"
+    ) else (
+        echo FEYORA_DISCORD_SOCIAL_ENABLED=1 ma il pacchetto SDK non e' stato trovato.
+        goto :fail
+    )
+) else (
+    echo Discord Social non abilitato: l'integrazione resta disabilitata.
+)
+
+echo.
+echo === [3/4] Creo l'exe con PyInstaller ===
 %PYTHON_CMD% -m PyInstaller --noconfirm --clean feyora.spec
 if errorlevel 1 goto :fail
 if not exist "dist\FEYORA\FEYORA.exe" goto :fail
+if defined DISCORD_BRIDGE_ENABLED (
+    copy /y "build\discord_bridge.dll" "dist\FEYORA\discord_bridge.dll" >nul
+    if errorlevel 1 goto :fail
+    copy /y "%DISCORD_SDK_ROOT%\bin\release\discord_partner_sdk.dll" "dist\FEYORA\discord_partner_sdk.dll" >nul
+    if errorlevel 1 goto :fail
+    copy /y "%DISCORD_SDK_ROOT%\License-Notices.txt" "dist\FEYORA\Discord-SDK-License-Notices.txt" >nul
+    if errorlevel 1 goto :fail
+    >"dist\FEYORA\discord_social_enabled.flag" echo enabled
+) else (
+    del /q "dist\FEYORA\discord_bridge.dll" "dist\FEYORA\discord_partner_sdk.dll" "dist\FEYORA\Discord-SDK-License-Notices.txt" "dist\FEYORA\discord_social_enabled.flag" 2>nul
+)
 
 echo.
-echo === [3/3] Installer (Inno Setup) ===
+echo === [4/4] Installer (Inno Setup) ===
 set "ISCC="
 if exist "%ProgramFiles%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 7\ISCC.exe"
 if exist "%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe"

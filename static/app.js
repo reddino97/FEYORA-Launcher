@@ -26,6 +26,7 @@ let launchAccepted = false;
 let launchReturnTimer = null;
 let steamSetupPollTimer = null;
 let steamSetupSuccessTimer = null;
+let discordSocialPollTimer = null;
 let modalCloseTimer = null;
 let idleTimer = null;
 let idle = false;
@@ -35,6 +36,7 @@ let settings = { sfx: true, rumble: true, nick: 'Giocatore 1', platforms: { stea
 // Dual-layer backdrop crossfade tracker
 let currentBackdropUrl = '';
 let activeBackdropLayer = 'a';
+let backdropSelectTimer = null;
 
 // Track last focus positions inside zones for seamless return
 let lastActionBtn = 'btn-play';
@@ -91,6 +93,16 @@ function backdropFor(g) {
   return { url: null };
 }
 
+function cachedImageUrl(url, preset = 'cover') {
+  if (!url) return url;
+  if (/^\/covers\//i.test(String(url))) {
+    const filename = String(url).slice('/covers/'.length).split(/[?#]/, 1)[0];
+    return `/api/cache/user-image?preset=${encodeURIComponent(preset)}&filename=${encodeURIComponent(filename)}`;
+  }
+  if (!/^https?:\/\//i.test(String(url))) return url;
+  return `/api/cache/image?preset=${encodeURIComponent(preset)}&url=${encodeURIComponent(url)}`;
+}
+
 function applyBackdrop(g) {
   const b = backdropFor(g);
   setBackdrop(b.url, { blur: !!b.blur });
@@ -124,7 +136,7 @@ function setBackdrop(url, opts = {}) {
   const img = new Image();
   img.onload = () => {
     if (token !== backdropToken) return;   // nel frattempo hai cambiato gioco
-    targetLayer.style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`;
+    targetLayer.style.backgroundImage = `url("${img.src.replace(/"/g, '%22')}")`;
     targetLayer.classList.toggle('poster', !!opts.blur);
     targetLayer.classList.add('active');
     oldLayer.classList.remove('active');
@@ -136,13 +148,19 @@ function setBackdrop(url, opts = {}) {
       }
     }, 700);
   };
+  img.dataset.cacheFallback = 'false';
   img.onerror = () => {
     if (token !== backdropToken) return;
+    if (img.dataset.cacheFallback === 'false') {
+      img.dataset.cacheFallback = 'true';
+      img.src = url;
+      return;
+    }
     // immagine non disponibile: meglio nessuno sfondo che quello del gioco precedente
     layerA.classList.remove('active');
     layerB.classList.remove('active');
   };
-  img.src = url;
+  img.src = cachedImageUrl(url, 'background');
 }
 
 // ---------------------------------------------------------------- Utilities
@@ -277,20 +295,20 @@ function submitStoreSearch() {
   });
 }
 
-function showToast(msg, icon = 'info') {
+function showToast(msg, icon = 'info', duration = 2500) {
   const t = $('toast');
   if (!t) return;
   t.innerHTML = `<span class="material-symbols-outlined text-[18px] text-primary-container">${icon}</span><span>${esc(msg)}</span>`;
   t.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 2500);
+  toastTimer = setTimeout(() => t.classList.remove('on'), duration);
 }
 
 // ---------------------------------------------------------------- Artwork Loader
 const artUrl = (g) => (g.is_custom_cover ? g.poster_url : (g.poster_url || g.banner_url));
 const procArt = (g) => generateProceduralArt(g.art_style || 'waves', g.palette);
 
-function setArt(el, g, url, position = null) {
+function setArt(el, g, url, position = null, preset = 'cover') {
   if (!el) return;
   if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
   let h = el.querySelector(':scope > .art-holder');
@@ -311,10 +329,17 @@ function setArt(el, g, url, position = null) {
   img.style.objectFit = 'cover';
   const pos = position || g.cover_position || { x: 50, y: 50 };
   img.style.objectPosition = `${Number(pos.x ?? 50)}% ${Number(pos.y ?? 25)}%`;
+  img.dataset.cacheFallback = 'false';
   img.onerror = () => {
-    if (h._loadToken === loadToken) h.innerHTML = procArt(g);
+    if (h._loadToken !== loadToken) return;
+    if (img.dataset.cacheFallback === 'false') {
+      img.dataset.cacheFallback = 'true';
+      img.src = url;
+      return;
+    }
+    h.innerHTML = procArt(g);
   };
-  img.src = url;
+  img.src = cachedImageUrl(url, preset);
   h.appendChild(img);
 }
 
@@ -374,6 +399,7 @@ function setCategory(id) {
   const wasStore = currentCat === 'store';
   const wasEmu = currentCat === 'emu';
   currentCat = id;
+  syncBackgroundTasks();
   syncMusicScene();
   selectedIndex = 0;
   renderCategories();
@@ -415,11 +441,44 @@ function cycleCategory(delta) {
   setCategory(cats[(i + delta + cats.length) % cats.length][0]);
 }
 
+let carouselArtObserver = null;
+const carouselArtReleaseTimers = new Map();
+
+function ensureCarouselArt(card, game) {
+  if (!card || !game || card.dataset.artLoaded === 'true') return;
+  clearTimeout(carouselArtReleaseTimers.get(card));
+  carouselArtReleaseTimers.delete(card);
+  setArt(card.querySelector('.art'), game, artUrl(game));
+  card.dataset.artLoaded = 'true';
+}
+
 function renderCarousel() {
   const games = getFilteredGames();
   const rail = $('carousel-rail');
   if (!rail) return;
+  carouselArtObserver?.disconnect();
+  carouselArtReleaseTimers.forEach(clearTimeout);
+  carouselArtReleaseTimers.clear();
   rail.innerHTML = '';
+  // Keep the track geometry stable; virtualize artwork rather than replacing
+  // the entire row when the selection crosses a small mounted window.
+  carouselArtObserver = new IntersectionObserver((entries) => {
+    entries.forEach(({ target: card, isIntersecting }) => {
+      clearTimeout(carouselArtReleaseTimers.get(card));
+      carouselArtReleaseTimers.delete(card);
+      const game = games[Number(card.dataset.index)];
+      if (isIntersecting) {
+        ensureCarouselArt(card, game);
+      } else if (card.dataset.artLoaded === 'true') {
+        carouselArtReleaseTimers.set(card, setTimeout(() => {
+          carouselArtReleaseTimers.delete(card);
+          if (!card.isConnected || card.classList.contains('sel')) return;
+          card.querySelector('.art-holder')?.remove();
+          card.dataset.artLoaded = 'false';
+        }, 30000));
+      }
+    });
+  }, { root: rail, rootMargin: '0px 100% 0px 100%' });
 
   const isEmpty = games.length === 0 && !hasAddTile() && !hasLibraryTile();
   $('carousel-empty').classList.toggle('hidden', !isEmpty);
@@ -430,7 +489,14 @@ function renderCarousel() {
   const lastIdx = games.length - (hasAddTile() ? 0 : 1) + (hasLibraryTile() ? 1 : 0);
   if (selectedIndex > lastIdx) selectedIndex = Math.max(0, lastIdx);
 
-  games.forEach((g, idx) => {
+  const totalSlots = Math.max(0, lastIdx + 1);
+  for (let idx = 0; idx < totalSlots; idx += 1) {
+    if (idx >= games.length) {
+      if (hasAddTile() && idx === games.length) rail.appendChild(buildAddTile());
+      else if (hasLibraryTile()) rail.appendChild(buildLibraryTile());
+      continue;
+    }
+    const g = games[idx];
     const c = document.createElement('div');
     c.className = 'game-card group rounded-lg';
     c.setAttribute('role', 'option');
@@ -439,12 +505,11 @@ function renderCarousel() {
       <div class="art flex-1 min-h-[180px]">
         ${g.is_fav ? '<span class="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-surface-container-lowest/80 flex items-center justify-center text-error"><span class="material-symbols-outlined fill text-[16px]">favorite</span></span>' : ''}
       </div>`;
-    setArt(c.querySelector('.art'), g, artUrl(g));
 
     // Mouse click and hover integration
     c.onclick = () => {
       if (idx === selectedIndex) openLaunch();
-      else { selectGame(idx); setFocus(c); }
+      else { selectGame(idx); setFocus(c, false); }
     };
     c.onmouseenter = () => {
       if (idx !== selectedIndex) {
@@ -453,12 +518,11 @@ function renderCarousel() {
     };
 
     rail.appendChild(c);
-  });
-
-  if (hasAddTile()) rail.appendChild(buildAddTile());
-  if (hasLibraryTile()) rail.appendChild(buildLibraryTile());
+    carouselArtObserver.observe(c);
+  }
 
   selectGame(selectedIndex, false);
+  rail.querySelector('.game-card.sel')?.scrollIntoView({ behavior: 'auto', inline: 'nearest', block: 'nearest' });
 }
 
 function selectGame(idx, announce = true) {
@@ -473,8 +537,12 @@ function selectGame(idx, announce = true) {
   const isLibrary = hasLibraryTile() && selectedIndex === games.length + (hasAddTile() ? 1 : 0);
   const g = games[selectedIndex] || null;
 
-  const cards = document.querySelectorAll('.game-card');
-  cards.forEach((el, i) => {
+  let card = document.querySelector(`#carousel-rail .game-card[data-index="${selectedIndex}"]`);
+  if (!card) return;
+  ensureCarouselArt(card, g);
+  const cards = document.querySelectorAll('#carousel-rail .game-card');
+  cards.forEach((el) => {
+    const i = Number(el.dataset.index);
     const isSel = i === selectedIndex;
     el.classList.toggle('sel', isSel);
     const ttlBox = el.querySelector('.card-title-box');
@@ -484,11 +552,20 @@ function selectGame(idx, announce = true) {
     }
   });
 
-  const card = cards[selectedIndex];
+  card = document.querySelector(`#carousel-rail .game-card[data-index="${selectedIndex}"]`);
   if (card) {
-    card.scrollIntoView({ behavior: announce ? 'smooth' : 'auto', inline: 'center', block: 'nearest' });
     if (focusEl && focusEl.classList.contains('game-card')) {
-      setFocus(card);
+      setFocus(card, false);
+    }
+    // Hover selection must not move the track underneath the pointer.
+    if (announce) {
+      const rail = $('carousel-rail');
+      const bounds = rail.getBoundingClientRect();
+      const tile = card.getBoundingClientRect();
+      rail.scrollTo({
+        left: rail.scrollLeft + tile.left + tile.width / 2 - bounds.left - rail.clientWidth / 2,
+        behavior: settings.reduce_motion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+      });
     }
   }
 
@@ -497,10 +574,10 @@ function selectGame(idx, announce = true) {
     rumble('rumbleSoft');
   }
 
-  updateHero(g, isAdd, isLibrary);
+  updateHero(g, isAdd, isLibrary, 160);
 }
 
-function updateHero(g, addMode = false, libraryMode = false) {
+function updateHero(g, addMode = false, libraryMode = false, backdropDelay = 0) {
   const none = !g;
   const emuSetup = currentCat === 'emu' && addMode;
 
@@ -551,7 +628,9 @@ function updateHero(g, addMode = false, libraryMode = false) {
   // della libreria salga quando il riepilogo non è disponibile.
   $('hero-stats').classList.toggle('is-add-placeholder', addMode);
   $('btn-play-label').textContent = currentCat === 'emu' ? (g ? 'AVVIA GIOCO' : 'GESTISCI EMULATORI') : (libraryMode ? t('owned.open').toUpperCase() : (addMode ? t('btn.add_app').toUpperCase() : (g && g.launcher_missing ? 'DOWNLOAD' : t('btn.play').toUpperCase())));
-  applyBackdrop(g);
+  clearTimeout(backdropSelectTimer);
+  if (backdropDelay > 0) backdropSelectTimer = setTimeout(() => applyBackdrop(g), backdropDelay);
+  else applyBackdrop(g);
   const glow = $('ambient-glow');
   if (glow) glow.style.backgroundColor = (g && g.palette && g.palette[2]) ? `${g.palette[2]}38` : '';
 }
@@ -603,7 +682,7 @@ async function rescanLibrary() {
 
 // ---------------------------------------------------------------- Modals
 const MODALS = {
-  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder'
+  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder', 'discord-social': 'm-discord-social'
 };
 
 function syncMusicScene() {
@@ -635,9 +714,11 @@ function openModal(name) {
   modalCloseTimer = null;
   if (modalOpen) $(MODALS[modalOpen])?.classList.remove('closing');
   if (name === 'settings') renderSettings();
+  if (name === 'discord-social') refreshDiscordSocial();
   prevFocus = focusEl;
   modalOpen = name;
   syncMusicScene();
+  syncBackgroundTasks();
   $(MODALS[name]).classList.add('on');
   if (name === 'owned') $('owned-page').setAttribute('aria-hidden', 'false');
   const focusables = modalFocusables();
@@ -646,6 +727,9 @@ function openModal(name) {
 
 function closeModal(afterAnimation = false) {
   if (!modalOpen) return;
+  if (modalOpen === 'owned' && $('owned-grid').contains(focusEl)) {
+    ownedLibrarySelection = focusEl.dataset.store + ':' + focusEl.dataset.appid;
+  }
   if (modalOpen === 'owned' && !afterAnimation) {
     if (modalCloseTimer) return;
     const page = $(MODALS[modalOpen]);
@@ -690,8 +774,13 @@ function closeModal(afterAnimation = false) {
     }
   }
   const closed = modalOpen;
+  if (closed === 'discord-social') {
+    clearTimeout(discordSocialPollTimer);
+    discordSocialPollTimer = null;
+  }
   modalOpen = null;
   syncMusicScene();
+  syncBackgroundTasks();
   sfx('playBack');
   rumble('rumbleSoft');
 
@@ -725,6 +814,7 @@ function modalFocusables() {
   if (!modalOpen) return [];
   if (modalOpen === 'emu-folder') return [$('emu-folder-up'), ...Array.from(document.querySelectorAll('#emu-folder-list .emu-folder-entry')), $('emu-folder-use'), $('emu-folder-cancel')].filter((e) => e && !e.disabled && e.offsetParent !== null);
   if (modalOpen === 'steam-setup') return [$('steam-setup-key'), $('steam-setup-submit'), $('steam-setup-close')].filter((e) => e && e.offsetParent !== null);
+  if (modalOpen === 'discord-social') return [$('discord-social-connect'), $('discord-social-refresh'), $('discord-social-open-app'), $('discord-social-close')].filter((e) => e && !e.disabled && e.offsetParent !== null);
   if (modalOpen === 'owned') return [$('owned-connect-accounts'), $('owned-close'), ...Array.from(document.querySelectorAll('#owned-grid .owned-game'))].filter((e) => e && e.offsetParent !== null);
   if (modalOpen === 'settings') {
     const cats = Array.from($('set-cats').children);
@@ -832,7 +922,7 @@ function setCoverMode(mode, suggestions = null) {
   if (suggestions) coverArtworkData = suggestions;
   const g = curGame();
   if (g) {
-    setArt($('cp-art'), g, bg ? (g.banner_url || artUrl(g)) : g.poster_url, bg ? null : coverPosition);
+    setArt($('cp-art'), g, bg ? (g.banner_url || artUrl(g)) : g.poster_url, bg ? null : coverPosition, bg ? 'background' : 'cover');
     if (bg) setArt($('cp-tile-art'), g, g.poster_url, coverPosition);
     $('cp-status').textContent = bg
       ? (g.is_custom_background ? 'SFONDO PERSONALIZZATO' : 'SFONDO ATTUALE')
@@ -862,7 +952,16 @@ function renderArtworkSuggestions(data) {
     b.title = s.title || '';
     b.setAttribute('aria-pressed', String(isCurrent));
     b.setAttribute('aria-label', `${s.title || 'Artwork'}${isCurrent ? ' · in uso' : ''}`);
-    b.innerHTML = `<img src="${esc(s.url)}" alt="" loading="lazy" onerror="this.parentElement.remove()"><span class="cover-opt-label">${esc(s.title || 'Artwork')}</span>`;
+    b.innerHTML = `<img src="${esc(cachedImageUrl(s.url, 'thumbnail'))}" alt="" loading="lazy"><span class="cover-opt-label">${esc(s.title || 'Artwork')}</span>`;
+    const image = b.querySelector('img');
+    image.dataset.originalSrc = s.url;
+    image.dataset.cacheFallback = 'false';
+    image.onerror = () => {
+      if (image.dataset.cacheFallback === 'false') {
+        image.dataset.cacheFallback = 'true';
+        image.src = image.dataset.originalSrc;
+      } else b.remove();
+    };
     b.onclick = () => applyArtwork((curGame() || {}).id, s.url, coverMode);
     grid.appendChild(b);
   });
@@ -925,7 +1024,7 @@ async function applyArtwork(id, url, mode = coverMode) {
         g.is_custom_cover = true;
         g.cover_position = { ...coverPosition };
       }
-      setArt($('cp-art'), g, url, background ? null : coverPosition);
+      setArt($('cp-art'), g, url, background ? null : coverPosition, background ? 'background' : 'cover');
       if (!background) setArt($('cp-tile-art'), g, url, coverPosition);
       if (currentCat === 'emu') {
         updateEmuCardArt(g);
@@ -956,7 +1055,7 @@ async function browseArtwork() {
     if (r.ok && d.status === 'ok' && url) {
       if (background) { g.banner_url = url; g.is_custom_background = true; updateHero(g); }
       else { g.poster_url = url; g.is_custom_cover = true; }
-      setArt($('cp-art'), g, url, background ? null : coverPosition);
+      setArt($('cp-art'), g, url, background ? null : coverPosition, background ? 'background' : 'cover');
       if (!background) setArt($('cp-tile-art'), g, url, coverPosition);
       if (currentCat === 'emu') {
         updateEmuCardArt(g);
@@ -987,7 +1086,7 @@ async function resetArtwork() {
       g.is_custom_background = false;
       g.banner_url = d.default_background || null;
       updateHero(g);
-      setArt($('cp-art'), g, g.banner_url || artUrl(g));
+      setArt($('cp-art'), g, g.banner_url || artUrl(g), null, 'background');
       $('cp-status').textContent = 'SFONDO ATTUALE';
     } else {
       g.is_custom_cover = false;
@@ -1045,7 +1144,7 @@ async function openLaunch() {
   setArt($('lcover'), g, g.poster_url || artUrl(g));
   const launchArt = g.banner_url || g.poster_url || artUrl(g);
   const launchBg = $('launch-bg');
-  if (launchBg) launchBg.style.backgroundImage = launchArt ? `url("${String(launchArt).replace(/"/g, '%22')}")` : 'none';
+  if (launchBg) launchBg.style.backgroundImage = launchArt ? `url("${cachedImageUrl(launchArt, 'background').replace(/"/g, '%22')}")` : 'none';
   $('ltitle').textContent = g.name;
   $('lbar').style.width = '0%';
   $('lcancel').classList.remove('hidden');
@@ -1132,12 +1231,12 @@ function moveSpatialFocus(elements, dir) {
   if (best) { setFocus(best); sfx('playMove'); }
 }
 
-function setFocus(el) {
+function setFocus(el, scroll = true) {
   if (!el || !el.isConnected || el.disabled || el.offsetParent === null || getComputedStyle(el).visibility === 'hidden') return;
   document.querySelectorAll('.focused').forEach((e) => e.classList.remove('focused'));
   focusEl = el;
   el.classList.add('focused');
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+  if (scroll) el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
 
   const storeCard = el.classList.contains('store-card') ? el : (el.closest && el.closest('.store-card'));
   if (storeCard) {
@@ -1596,9 +1695,86 @@ GamepadManager.on('connectionChange', ({ connected, id }) => {
 
 // ---------------------------------------------------------------- Spotify Media Sync (WinRT)
 let media = { active: false, playing: false, position: 0, duration: 0, key: '', stamp: 0 };
+let mediaPollTimer = null;
+let mediaRenderTimer = null;
+let telemetryPollTimer = null;
+let epicPollTimer = null;
+
+function homeWidgetsActive() {
+  return document.visibilityState !== 'hidden' && document.hasFocus()
+    && currentCat !== 'store' && currentCat !== 'emu' && !modalOpen;
+}
+
+function scheduleMediaPoll(delay = 0) {
+  clearTimeout(mediaPollTimer);
+  if (!homeWidgetsActive() || settings.widgets?.spotify === false) return;
+  mediaPollTimer = setTimeout(async () => {
+    await pollMedia();
+    scheduleMediaPoll(media.active ? 2500 : 5000);
+  }, delay);
+}
+
+function scheduleMediaRender() {
+  clearTimeout(mediaRenderTimer);
+  if (!homeWidgetsActive() || settings.widgets?.spotify === false || !media.active || !media.playing) return;
+  mediaRenderTimer = setTimeout(() => {
+    renderMedia();
+    scheduleMediaRender();
+  }, 1000);
+}
+
+function scheduleTelemetry(delay = 0) {
+  clearTimeout(telemetryPollTimer);
+  if (!homeWidgetsActive() || settings.widgets?.telemetry === false) return;
+  telemetryPollTimer = setTimeout(async () => {
+    await pollTelemetry();
+    scheduleTelemetry(5000);
+  }, delay);
+}
+
+function syncBackgroundTasks() {
+  if (homeWidgetsActive()) {
+    scheduleMediaPoll();
+    scheduleMediaRender();
+    scheduleTelemetry();
+    if (settings.widgets?.spotify === false) releaseMediaThumbnail();
+    return;
+  }
+  clearTimeout(mediaPollTimer);
+  clearTimeout(mediaRenderTimer);
+  clearTimeout(telemetryPollTimer);
+  releaseMediaThumbnail();
+}
+
+function releaseMediaThumbnail() {
+  const art = $('sp-art');
+  if (art) art.style.backgroundImage = 'none';
+  if (media.key) post('/api/media/idle', {}).catch(() => {});
+  media = { active: false, playing: false, position: 0, duration: 0, key: '', stamp: 0 };
+}
+
+function handleAppBlur() {
+  if (window.SFX) SFX.setForeground(false);
+  syncBackgroundTasks();
+}
+
+function handleAppFocus() {
+  clearTimeout(gameModeTimer);
+  gameModeTimer = null;
+  if (window.SFX) SFX.setForeground(true);
+  post('/api/system/memory-mode', { active: false }).catch(() => {});
+  syncBackgroundTasks();
+}
+
+window.addEventListener('blur', handleAppBlur);
+window.addEventListener('focus', handleAppFocus);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') handleAppBlur();
+  else handleAppFocus();
+});
 
 async function pollMedia() {
-  if (document.visibilityState === 'hidden' || !document.hasFocus()) return;
+  if (!homeWidgetsActive() || settings.widgets?.spotify === false) return;
   try {
     const res = await fetch('/api/media');
     if (!res.ok) return;
@@ -1623,6 +1799,7 @@ async function pollMedia() {
     }
   } catch (e) { /* offline / launching */ }
   renderMedia();
+  scheduleMediaRender();
 }
 
 function renderMedia() {
@@ -1642,7 +1819,7 @@ async function mediaCmd(cmd) {
     media.stamp = Date.now();
     renderMedia();
   }
-  setTimeout(pollMedia, 300);
+  scheduleMediaPoll(300);
 }
 
 async function openApp(target) {
@@ -1651,6 +1828,64 @@ async function openApp(target) {
     if (!r.ok) showToast(t('toast.app_err', { x: ({ spotify: 'Spotify', discord: 'Discord', browser: t('w.the_browser') })[target] || target }), 'error');
   } catch (e) {
     showToast(t('toast.app_err2'), 'error');
+  }
+}
+
+function renderDiscordFriends(data) {
+  const list = $('discord-social-friends');
+  const status = $('discord-social-status');
+  const connect = $('discord-social-connect');
+  const refresh = $('discord-social-refresh');
+  if (!list || !status) return;
+  connect.disabled = !data.available || data.connected || data.status === 'authorizing';
+  refresh.disabled = !data.available || !data.connected;
+  if (!data.available) {
+    status.textContent = data.error || 'Integrazione Discord Social non inclusa in questa build.';
+    list.innerHTML = '<div class="p-5 rounded-2xl bg-surface-container-high/50 text-on-surface-variant">Puoi comunque aprire Discord dall’apposito pulsante.</div>';
+    return;
+  }
+  if (data.connected) {
+    status.textContent = `Connesso · ${data.friends?.length || 0} amici online`;
+  } else if (data.status === 'authorizing') {
+    status.textContent = 'Completa il collegamento Discord nella finestra del browser.';
+  } else if (data.error) {
+    status.textContent = data.error;
+  } else {
+    status.textContent = 'Collega Discord per vedere gli amici online.';
+  }
+  const friends = Array.isArray(data.friends) ? data.friends : [];
+  list.innerHTML = friends.length ? friends.map((friend) => {
+    const avatar = String(friend.avatar || '');
+    const safeAvatar = /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//i.test(avatar) ? avatar : '';
+    const label = String(friend.status || 'Online').replace(/([A-Z])/g, ' $1').trim();
+    return `<article class="flex items-center gap-3 p-3 rounded-2xl bg-surface-container-high/50"><img class="w-11 h-11 rounded-full bg-surface-container-highest object-cover" alt="" src="${esc(safeAvatar)}"><div class="min-w-0 flex-1"><div class="font-label-lg font-bold text-on-surface truncate">${esc(friend.name || 'Utente Discord')}</div><div class="font-body-sm text-on-surface-variant">${esc(label)}</div></div><span class="w-2.5 h-2.5 rounded-full bg-green-400" aria-label="Online"></span></article>`;
+  }).join('') : `<div class="p-5 rounded-2xl bg-surface-container-high/50 text-on-surface-variant">${data.connected ? 'Nessun amico Discord online al momento.' : 'La lista apparirà dopo il collegamento.'}</div>`;
+}
+
+async function refreshDiscordSocial() {
+  clearTimeout(discordSocialPollTimer);
+  try {
+    const response = await fetch('/api/discord/social/friends', { cache: 'no-store' });
+    const data = await response.json();
+    renderDiscordFriends(data);
+    if (modalOpen === 'discord-social' && (data.status === 'authorizing' || data.connected)) {
+      discordSocialPollTimer = setTimeout(refreshDiscordSocial, data.connected ? 5000 : 1200);
+    }
+  } catch (error) {
+    renderDiscordFriends({ available: false, error: 'Impossibile contattare l’integrazione Discord.' });
+  }
+}
+
+async function connectDiscordSocial() {
+  const status = $('discord-social-status');
+  if (status) status.textContent = 'Apertura del collegamento Discord…';
+  try {
+    const response = await post('/api/discord/social/connect', {});
+    const data = await response.json();
+    renderDiscordFriends({ ...data, friends: [] });
+    if (data.status === 'authorizing') refreshDiscordSocial();
+  } catch (error) {
+    renderDiscordFriends({ available: false, error: 'Impossibile avviare il collegamento Discord.' });
   }
 }
 
@@ -1705,6 +1940,7 @@ function applyWidgets() {
     $(id).style.gridColumn = wide ? `span ${span} / span ${span}` : '';
   });
   map.filter(([, k]) => w[k] === false).forEach(([id]) => { $(id).style.gridColumn = ''; });
+  syncBackgroundTasks();
 }
 
 function applySettings() {
@@ -1823,6 +2059,7 @@ function setCats() {
       { type: 'info', id: 'ver', label: 'set.version', value: () => (sysInfo ? sysInfo.version : '…') },
       { type: 'info', id: 'dir', label: 'set.data_dir', value: () => (sysInfo ? sysInfo.data_dir : '…') },
       { type: 'info', id: 'gn', label: 'set.games_n', value: () => String(allGames.length) },
+      { type: 'button', id: 'diag', label: 'set.diag', desc: 'set.diag_d', icon: 'monitor_heart', out: true, run: () => showMemoryDiagnostics() },
       { type: 'button', id: 'opendata', label: 'set.open_data', desc: 'set.open_data_d', icon: 'folder_open', run: () => post('/api/system/open-data-folder', {}).catch(() => {}) },
       { type: 'button', id: 'reset', label: 'set.reset', desc: 'set.reset_d', icon: 'restart_alt', confirm: true,
         run: async () => {
@@ -2045,6 +2282,39 @@ function navigateSettings(dir) {
   }
 }
 
+async function showMemoryDiagnostics() {
+  const out = $('set-test-out');
+  if (!out) return;
+  out.innerHTML = `<div class="set-test-line">${esc(t('test.running'))}</div>`;
+  const mib = (bytes) => `${(Math.max(0, Number(bytes) || 0) / 1048576).toFixed(1)} MiB`;
+  try {
+    const response = await fetch('/api/system/diagnostics');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const d = await response.json();
+    if (!d.enabled) {
+      out.innerHTML = `<div class="set-test-line">${esc(t('set.diag_off'))}</div>`;
+      return;
+    }
+    const c = d.cache || {};
+    const rows = [
+      ['RAM privata', mib(d.private_bytes)], ['Working set', mib(d.working_set_bytes)],
+      ['Memoria impegnata', mib(d.committed_bytes)],
+      ['Cache RAM / budget', `${mib(c.ram_bytes)} / ${mib(c.effective_ram_budget_bytes)}`],
+      ['Cache SSD / budget', `${mib(c.disk_bytes)} / ${mib(c.disk_budget_bytes)}`],
+      ['Hit L1 / L2 · miss', `${c.l1_hits || 0} / ${c.l2_hits || 0} · ${c.misses || 0}`],
+      ['Espulsioni · letture · scritture', `${c.evictions || 0} · ${c.disk_reads || 0} · ${c.disk_writes || 0}`],
+      ['Processi · CPU', `${d.process_count || 0} · ${Number(d.cpu_percent || 0).toFixed(1)}%`],
+    ];
+    out.innerHTML = rows.map(([label, value]) => `<div class="set-test-line"><b>${esc(label)}</b><span>${esc(String(value))}</span></div>`).join('');
+    if (Array.isArray(d.processes) && d.processes.length) {
+      const top = [...d.processes].sort((a, b) => (b.private_bytes || 0) - (a.private_bytes || 0)).slice(0, 4);
+      out.innerHTML += top.map((p) => `<div class="set-test-line"><b>${esc(p.name || 'Processo')}</b><span>${mib(p.private_bytes)} privati · ${mib(p.working_set_bytes)} WS</span></div>`).join('');
+    }
+  } catch (e) {
+    out.innerHTML = `<div class="set-test-line ko">${esc(t('set.net_err'))}</div>`;
+  }
+}
+
 async function runStoreTest() {
   const out = $('set-test-out');
   if (!out) return;
@@ -2091,8 +2361,8 @@ function updateCardArt(g) {
   const games = getFilteredGames();
   const i = games.findIndex((x) => x.id === g.id);
   if (i < 0) return;
-  const card = document.querySelectorAll('.game-card')[i];
-  if (card) setArt(card.querySelector('.art'), g, artUrl(g));
+  const card = document.querySelector(`#carousel-rail .game-card[data-index="${i}"]`);
+  if (card && card.dataset.artLoaded === 'true') setArt(card.querySelector('.art'), g, artUrl(g));
   if (i === selectedIndex) applyBackdrop(g);
 }
 
@@ -2101,6 +2371,7 @@ function buildAddTile() {
   const c = document.createElement('div');
   c.className = 'game-card add-tile';
   c.id = 'add-tile';
+  c.dataset.index = String(getFilteredGames().length);
   c.setAttribute('role', 'button');
   c.innerHTML = `
     <div class="flex flex-col items-center justify-center gap-2 w-full text-on-surface-variant py-8">
@@ -2121,6 +2392,7 @@ function buildLibraryTile() {
   const c = document.createElement('div');
   c.className = 'game-card add-tile';
   c.id = 'library-tile';
+  c.dataset.index = String(getFilteredGames().length + (hasAddTile() ? 1 : 0));
   c.setAttribute('role', 'button');
   c.innerHTML = `<div class="flex flex-col items-center justify-center gap-2 w-full text-on-surface-variant py-8"><span class="material-symbols-outlined text-[56px] text-primary">video_library</span><span class="font-headline-sm font-bold text-on-surface">${esc(t('owned.title'))}</span><span class="font-body-sm">${esc(t('owned.tile_desc'))}</span></div>`;
   const tileIdx = () => getFilteredGames().length + (hasAddTile() ? 1 : 0);
@@ -2129,49 +2401,111 @@ function buildLibraryTile() {
   return c;
 }
 
-async function openOwnedLibrary() {
-  openModal('owned');
+// Keep metadata and existing tiles between visits; artwork remains lazy-loaded.
+const ownedLibraryCache = new Map();
+const OWNED_REFRESH_MS = 5 * 60 * 1000;
+let ownedLibraryScope = '';
+let ownedLibrarySelection = '';
+
+function ownedGameKey(game) { return game.store + ':' + game.appid; }
+
+function renderOwnedLibrary() {
   const grid = $('owned-grid');
-  const status = $('owned-status');
-  grid.innerHTML = '';
-  status.textContent = t('owned.loading_generic');
-  try {
-    const providers = [];
-    if (settings.steam_library_enabled) providers.push(['steam', '/api/steam/library']);
-    if (settings.epic_library_enabled) providers.push(['epic', '/api/epic/library']);
-    if (!providers.length) {
-      status.textContent = t('owned.empty_generic');
-      setFocus($('owned-connect-accounts'));
-      return;
-    }
-    const fetched = await Promise.allSettled(providers.map(async ([store, url]) => {
-      const response = await fetch(url);
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || t('owned.error_generic'));
-      return (data.games || []).map((game) => ({ ...game, store }));
-    }));
-    const games = fetched.filter((item) => item.status === 'fulfilled').flatMap((item) => item.value);
-    const failures = fetched.filter((item) => item.status === 'rejected');
-    if (!games.length && failures.length) throw failures[0].reason;
-    status.textContent = games.length ? t('owned.count', { n: games.length }) : t('owned.empty_generic');
-    if (failures.length) status.textContent += ` · ${failures.length} ${t('owned.error_generic')}`;
-    games.forEach((game) => {
+  const active = [...ownedLibraryCache.values()];
+  const games = active.flatMap(entry => entry.games || []);
+  const keys = new Set(games.map(ownedGameKey));
+  const existing = new Map([...grid.children].map(node => [node.dataset.store + ':' + node.dataset.appid, node]));
+  const hadFocusedTile = grid.contains(focusEl);
+  for (const [key, node] of existing) {
+    if (!keys.has(key)) node.remove();
+  }
+  for (const game of games) {
+    const key = ownedGameKey(game);
+    const previous = existing.get(key);
+    const signature = JSON.stringify([game.name, game.cover_url]);
+    if (previous?.dataset.signature === signature) continue;
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'owned-game sf';
       button.dataset.appid = game.appid; button.dataset.name = game.name; button.dataset.store = game.store;
       button.style.setProperty('--owned-order', String(grid.children.length));
       button.setAttribute('aria-label', `${t('owned.install_action')}: ${game.name}`);
       const cover = game.cover_url || (game.store === 'steam' ? `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${encodeURIComponent(game.appid)}/library_600x900.jpg` : '');
-      button.innerHTML = `<span class="owned-art"><span class="sc-fallback material-symbols-outlined">sports_esports</span>${cover ? `<img loading="lazy" src="${esc(cover)}" alt="">` : ''}</span><span class="owned-title" title="${esc(game.name)}">${esc(game.name)}</span><span class="sc-cta"><span>${esc(t('owned.install_action'))}</span><span class="material-symbols-outlined">download</span></span>`;
+      button.innerHTML = `<span class="owned-art"><span class="sc-fallback material-symbols-outlined">sports_esports</span>${cover ? `<img loading="lazy" src="${esc(cachedImageUrl(cover, 'cover'))}" alt="">` : ''}</span><span class="owned-title" title="${esc(game.name)}">${esc(game.name)}</span><span class="sc-cta"><span>${esc(t('owned.install_action'))}</span><span class="material-symbols-outlined">download</span></span>`;
       const image = button.querySelector('img');
-      if (image) image.onerror = (event) => { event.currentTarget.remove(); };
+      if (image) {
+        image.dataset.originalSrc = cover;
+        image.dataset.cacheFallback = 'false';
+        image.onerror = (event) => {
+          const current = event.currentTarget;
+          if (current.dataset.cacheFallback === 'false') {
+            current.dataset.cacheFallback = 'true';
+            current.src = current.dataset.originalSrc;
+          } else current.remove();
+        };
+      }
       button.onclick = () => installOwnedGame(game.appid, game.name, game.store);
-      grid.appendChild(button);
-    });
-    setFocus(document.querySelector('#owned-grid .owned-game') || $('owned-connect-accounts'));
-  } catch (error) {
-    status.textContent = error.message || t('owned.error_generic');
+
+    button.dataset.signature = signature;
+    button.onfocus = () => { ownedLibrarySelection = key; };
+    if (previous?.isConnected) {
+      previous.replaceWith(button);
+      if (modalOpen === 'owned' && focusEl === previous) setFocus(button, false);
+    } else grid.appendChild(button);
   }
+  const pending = active.some(entry => entry.pending);
+  const failures = active.filter(entry => entry.error);
+  $('owned-status').textContent = games.length ? t('owned.count', { n: games.length })
+    : pending ? t('owned.loading_generic') : failures.length ? failures[0].error : t('owned.empty_generic');
+  if (games.length && failures.length) $('owned-status').textContent += ' ? ' + t('owned.error_generic');
+  if (modalOpen === 'owned' && hadFocusedTile && !focusEl?.isConnected) {
+    setFocus(grid.querySelector('.owned-game') || $('owned-connect-accounts'), false);
+  }
+}
+
+async function openOwnedLibrary() {
+  if (modalOpen === 'owned' && $('owned-grid').contains(focusEl)) {
+    ownedLibrarySelection = focusEl.dataset.store + ':' + focusEl.dataset.appid;
+  }
+  openModal('owned');
+  pollEpicConnection();
+  const scope = String(settings.steam_id || '');
+  if (scope !== ownedLibraryScope) {
+    ownedLibraryCache.delete('steam');
+    ownedLibraryScope = scope;
+  }
+  const providers = [];
+  if (settings.steam_library_enabled) providers.push(['steam', '/api/steam/library']);
+  else ownedLibraryCache.delete('steam');
+  if (settings.epic_library_enabled) providers.push(['epic', '/api/epic/library']);
+  else ownedLibraryCache.delete('epic');
+  for (const [store, url] of providers) {
+    let entry = ownedLibraryCache.get(store);
+    if (!entry) {
+      entry = { games: [], updatedAt: 0, pending: null, error: '' };
+      ownedLibraryCache.set(store, entry);
+    }
+    if (entry.pending || Date.now() - entry.updatedAt < OWNED_REFRESH_MS) continue;
+    entry.error = '';
+    entry.pending = (async () => {
+      try {
+        const response = await fetch(url);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || t('owned.error_generic'));
+        if (!Array.isArray(data.games)) throw new Error(t('owned.error_generic'));
+        entry.games = [...new Map(data.games.map(game => [String(game.appid), { ...game, store }])).values()];
+        entry.updatedAt = Date.now();
+      } catch (error) {
+        entry.error = error.message || t('owned.error_generic');
+      } finally {
+        entry.pending = null;
+        if (ownedLibraryCache.get(store) === entry) renderOwnedLibrary();
+      }
+    })();
+  }
+  renderOwnedLibrary();
+  const tiles = [...$('owned-grid').children];
+  setFocus(tiles.find(node => node.dataset.store + ':' + node.dataset.appid === ownedLibrarySelection)
+    || tiles[0] || $('owned-connect-accounts'), false);
 }
 
 async function installOwnedGame(appid, name, store = 'steam') {
@@ -2180,16 +2514,24 @@ async function installOwnedGame(appid, name, store = 'steam') {
     const response = await post(endpoint, { appid });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || t('owned.error'));
+    const cached = ownedLibraryCache.get(store);
+    if (cached) cached.updatedAt = 0;
     showToast(t('owned.started', { name }), 'download');
   } catch (error) { showToast(error.message || t('owned.error'), 'error'); }
 }
 
 async function pollEpicConnection() {
+  clearTimeout(epicPollTimer);
+  if (modalOpen !== 'owned' || document.visibilityState === 'hidden' || !document.hasFocus()) return;
   try {
     const response = await fetch('/api/epic/library/status', { cache: 'no-store' });
     if (!response.ok) return;
     const state = await response.json();
     const justConnected = state.connected && !settings.epic_library_enabled;
+    if (!state.connected && settings.epic_library_enabled) {
+      ownedLibraryCache.delete('epic');
+      renderOwnedLibrary();
+    }
     settings.epic_library_enabled = Boolean(state.connected);
     if (justConnected) {
       showToast(t('owned.epic_connected'), 'check_circle');
@@ -2197,6 +2539,10 @@ async function pollEpicConnection() {
     }
   } catch (_) {
     // The Helper can be offline while the PC launcher remains open.
+  } finally {
+    if (modalOpen === 'owned' && document.visibilityState !== 'hidden' && document.hasFocus()) {
+      epicPollTimer = setTimeout(pollEpicConnection, 5000);
+    }
   }
 }
 
@@ -2898,9 +3244,9 @@ function setStoreSpotlight(t) {
   $('sh-updated').innerHTML = storeState.updated
     ? `<span class="material-symbols-outlined text-[14px]">sync</span>${esc(I18N.t('store.synced', { t: new Date(storeState.updated * 1000).toLocaleTimeString(I18N.localeTag(), { hour: '2-digit', minute: '2-digit' }) }))}` : '';
 
-  const artwork = [...new Set([t.hero, t.image, t.poster].filter(Boolean))];
+  const artwork = [t.hero || t.image || t.poster].filter(Boolean);
   $('sh-bg').style.backgroundImage = artwork.length
-    ? artwork.map(url => `url("${String(url).replace(/"/g, '%22')}")`).join(', ')
+    ? artwork.map(url => `url("${cachedImageUrl(url, 'background').replace(/"/g, '%22')}")`).join(', ')
     : 'none';
   if (changed && !settings.reduce_motion && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     [$('sh-bg'), $('sh-title'), $('sh-sub')].forEach(el => {
@@ -2931,14 +3277,26 @@ function buildStoreTile(t, idx) {
   }).join('');
   const fav = isStoreFavorite(t);
   t.is_fav = fav;
-  el.innerHTML = `<div class="sc-art"><span class="sc-fallback material-symbols-outlined">sports_esports</span>${t.image ? `<img alt="" loading="lazy" src="${esc(t.image)}">` : ''}${badge}${disc}<button type="button" class="store-fav${fav ? ' on' : ''}" title="${esc(I18N.t(fav ? 'store.remove_favorite' : 'store.add_favorite'))}"><span class="material-symbols-outlined">${fav ? 'favorite' : 'favorite_border'}</span></button></div>
+  el.innerHTML = `<div class="sc-art"><span class="sc-fallback material-symbols-outlined">sports_esports</span>${t.image ? `<img alt="" loading="lazy" src="${esc(cachedImageUrl(t.image, 'store'))}">` : ''}${badge}${disc}<button type="button" class="store-fav${fav ? ' on' : ''}" title="${esc(I18N.t(fav ? 'store.remove_favorite' : 'store.add_favorite'))}"><span class="material-symbols-outlined">${fav ? 'favorite' : 'favorite_border'}</span></button></div>
     <h3 class="font-headline-sm text-headline-sm text-primary font-bold truncate px-1" title="${esc(t.title)}">${esc(t.title)}</h3>
     <div class="sc-prices">${rows}</div>
     <div class="sc-cta"><span>${esc(I18N.t('store.view_offer'))}</span><span class="material-symbols-outlined text-[16px]">arrow_forward</span></div>`;
   const img = el.querySelector('img');
   if (img) {
     const chain = [t.image2, t.poster].filter((u) => u && u !== t.image);
-    img.onerror = () => { const next = chain.shift(); if (next) img.src = next; else img.remove(); };
+    let activeUrl = t.image;
+    let directFallback = false;
+    img.onerror = () => {
+      if (!directFallback && activeUrl) {
+        directFallback = true;
+        img.src = activeUrl;
+        return;
+      }
+      activeUrl = chain.shift();
+      directFallback = false;
+      if (activeUrl) img.src = cachedImageUrl(activeUrl, 'store');
+      else img.remove();
+    };
   }
   const open = (store) => openStoreTile(t, store);
   el.onclick = () => openStoreTile(t);
@@ -3105,7 +3463,7 @@ function navigateStore(dir) {
 
 // ---------------------------------------------------------------- Telemetry & Clock
 async function pollTelemetry() {
-  if (document.visibilityState === 'hidden' || !document.hasFocus()) return;
+  if (!homeWidgetsActive() || settings.widgets?.telemetry === false) return;
   try {
     const res = await fetch('/api/telemetry');
     if (!res.ok) return;
@@ -3258,7 +3616,11 @@ function bind() {
   $('sp-open').onclick = () => openApp('spotify');
 
   // Discord (tasto)
-  $('dc-open').onclick = () => openApp('discord');
+  $('dc-open').onclick = () => openModal('discord-social');
+  $('discord-social-close').onclick = closeModal;
+  $('discord-social-connect').onclick = connectDiscordSocial;
+  $('discord-social-refresh').onclick = refreshDiscordSocial;
+  $('discord-social-open-app').onclick = () => openApp('discord');
 
   // Details modal
   $('md-play').onclick = () => currentCat === 'emu' ? launchEmuGame((curGame() || {}).id, (curGame() || {}).name, (curGame() || {}).platform) : openLaunch();
@@ -3333,15 +3695,7 @@ async function init() {
   window.addEventListener('online', updateNet);
   window.addEventListener('offline', updateNet);
 
-  pollTelemetry();
-  setInterval(pollTelemetry, 2500);
-
-  pollMedia();
-  setInterval(pollMedia, 2500);
-  setInterval(renderMedia, 1000);
-
-  pollEpicConnection();
-  setInterval(pollEpicConnection, 4000);
+  syncBackgroundTasks();
 }
 
 window.addEventListener('DOMContentLoaded', init);

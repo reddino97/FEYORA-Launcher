@@ -1,0 +1,8 @@
+#!/bin/sh
+if [ -x ".venv/Scripts/python.exe" ]; then
+  .venv/Scripts/python.exe scripts/check_repo_hygiene.py
+elif command -v py >/dev/null 2>&1; then
+  py -3 scripts/check_repo_hygiene.py
+else
+  python scripts/check_repo_hygiene.py
+fi

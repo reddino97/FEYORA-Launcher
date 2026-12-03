@@ -259,7 +259,7 @@
             <div class="flex items-center gap-space-sm">
               <button id="dc-open" data-f class="fbtn flex-1 flex items-center justify-center gap-space-xs h-10 rounded-full bg-surface-container-high/80 text-on-surface cursor-pointer" title="Discord">
                 <span class="material-symbols-outlined text-[18px] text-primary">headset_mic</span>
-                <span class="font-label-lg text-label-lg font-bold">Discord</span>
+                <span class="font-label-lg text-label-lg font-bold">Discord Social</span>
               </button>
               <button id="br-open" data-f class="fbtn flex-1 flex items-center justify-center gap-space-xs h-10 rounded-full bg-surface-container-high/80 text-on-surface cursor-pointer" title="Browser" data-i18n-title="w.browser">
                 <span class="material-symbols-outlined text-[18px] text-primary">language</span>
@@ -595,6 +595,26 @@
         <div id="set-rows" class="flex flex-col gap-space-sm"></div>
       </section>
     </div>
+  </div>
+
+  <!-- ==================== MODAL: DISCORD SOCIAL ==================== -->
+  <div id="m-discord-social" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="discord-social-title">
+    <section class="modal-card bg-surface-container-low/95 backdrop-blur-2xl rounded-lg shadow-[0_24px_80px_rgba(0,0,0,0.85)] w-full max-w-3xl mx-4 flex flex-col overflow-hidden p-6">
+      <header class="flex items-center justify-between gap-4 border-b border-outline-variant/20 pb-4">
+        <div>
+          <h2 id="discord-social-title" class="font-headline-md text-headline-md text-on-surface font-bold">Discord Social</h2>
+          <p id="discord-social-status" class="font-body-sm text-on-surface-variant mt-1" role="status" aria-live="polite">Controllo integrazione…</p>
+        </div>
+        <button id="discord-social-close" type="button" class="sf w-10 h-10 rounded-full bg-surface-container-high text-on-surface-variant" aria-label="Chiudi Discord Social"><span class="material-symbols-outlined">close</span></button>
+      </header>
+      <div class="flex flex-wrap gap-3 py-4">
+        <button id="discord-social-connect" type="button" class="sf px-5 py-3 rounded-full bg-primary text-on-primary font-label-md font-bold">Collega Discord</button>
+        <button id="discord-social-refresh" type="button" class="sf px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold">Aggiorna amici</button>
+        <button id="discord-social-open-app" type="button" class="sf px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold">Apri Discord</button>
+      </div>
+      <div id="discord-social-friends" class="flex flex-col gap-2 min-h-24 max-h-[50vh] overflow-y-auto" aria-live="polite"></div>
+      <p class="font-body-sm text-on-surface-variant mt-4">Mostra amici e presenza Discord. Le chiamate e l’accesso diretto ai canali vocali dei server non sono disponibili tramite questa integrazione.</p>
+    </section>
   </div>
 
 

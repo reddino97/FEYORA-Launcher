@@ -200,6 +200,8 @@ Esegui [build.bat](build.bat): lo script prepara le dipendenze e genera l'app in
 
 Se è disponibile **Inno Setup 6**, viene creato anche l'installer in `installer_output`. Il bootstrapper WebView2 può essere incluso collocandolo in `redist\MicrosoftEdgeWebview2Setup.exe` prima della compilazione.
 
+Per la lista amici Discord opzionale, consultare [DISCORD_SOCIAL_SDK.md](DISCORD_SOCIAL_SDK.md). Il pacchetto ufficiale non è richiesto per compilare FEYORA e deve restare fuori dal repository. L'integrazione si attiva con `FEYORA_DISCORD_SOCIAL_ENABLED=1`; gli avvisi e i riferimenti alle licenze sono in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Ringraziamenti
 
 FEYORA si appoggia al lavoro dei progetti e dei servizi che integra: gli emulatori, le librerie software, le piattaforme di gioco e i servizi di immagini e offerte. Un ringraziamento particolare a **Playnite** per l'ispirazione alla libreria unificata e al collegamento degli account.

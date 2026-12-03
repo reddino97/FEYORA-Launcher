@@ -18,6 +18,7 @@ from ctypes import wintypes
 import requests
 
 import paths
+from cache_manager import cache_manager
 
 
 # This client pair is present in Playnite's open-source Epic integration. It is
@@ -33,7 +34,6 @@ _TOKEN_FILE = os.path.join(paths.DATA_DIR, "epic_tokens.bin")
 
 _lock = threading.RLock()
 _auth = {"status": "idle", "started_at": 0.0, "error": ""}
-_library_cache = {"at": 0.0, "games": []}
 
 
 class _DataBlob(ctypes.Structure):
@@ -98,7 +98,7 @@ def _delete_tokens():
         os.unlink(_TOKEN_FILE)
     except FileNotFoundError:
         pass
-    _library_cache.update(at=0.0, games=[])
+    cache_manager.delete("Metadata", "epic-owned-games")
 
 
 def begin_login():
@@ -245,8 +245,10 @@ def _catalog_game(asset, access_token):
 
 def get_owned_games(force=False):
     with _lock:
-        if not force and time.time() - _library_cache["at"] < 300:
-            return list(_library_cache["games"])
+        if not force:
+            hit = cache_manager.get("Metadata", "epic-owned-games")
+            if hit is not None:
+                return hit
     access_token = _get_access_token()
     if not access_token:
         raise ValueError("Collega prima il tuo account Epic da FEYORA.")
@@ -277,5 +279,5 @@ def get_owned_games(force=False):
                  if game is not None]
     games.sort(key=lambda game: game["name"].casefold())
     with _lock:
-        _library_cache.update(at=time.time(), games=games)
+        cache_manager.put("Metadata", "epic-owned-games", games, ttl=300, priority=1)
     return list(games)

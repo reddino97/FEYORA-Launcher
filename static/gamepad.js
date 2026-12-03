@@ -151,7 +151,8 @@ class GamepadEngine {
   startPolling() {
     const poll = () => {
       this.pollGamepad();
-      const delay = document.visibilityState === 'hidden' ? 500 : (this.getActivePad() ? 16 : 120);
+      const foreground = document.visibilityState !== 'hidden' && document.hasFocus();
+      const delay = !foreground ? 1000 : (this.getActivePad() ? 16 : 120);
       this.pollTimer = setTimeout(poll, delay);
     };
     this.pollTimer = setTimeout(poll, 0);

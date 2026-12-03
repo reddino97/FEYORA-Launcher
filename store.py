@@ -14,11 +14,10 @@ Strade:
 import re
 import time
 import unicodedata
-import threading
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
+from cache_manager import cache_manager
 
 try:  # opzionale: aiuta con l'anti-bot di Epic
     import cloudscraper  # type: ignore
@@ -37,60 +36,16 @@ BROWSER_HEADERS = {
     "Accept": "application/json, text/plain, */*",
 }
 
-MAX_CACHE_ENTRIES = 128
-_cache = OrderedDict()
-_cache_lock = threading.Lock()
-_inflight = {}
-
-
 class StoreError(Exception):
     pass
 
 
 def clear_cache():
-    with _cache_lock:
-        _cache.clear()
+    cache_manager.clear("Store")
 
 
 def cached(key, ttl, fn):
-    now = time.time()
-    owner = False
-    with _cache_lock:
-        # Opportunistic bounded cleanup: no background thread is needed.
-        for old_key, (expires, _) in list(_cache.items()):
-            if now >= expires:
-                _cache.pop(old_key, None)
-        hit = _cache.get(key)
-        if hit:
-            _cache.move_to_end(key)
-            return hit[1]
-        waiter = _inflight.get(key)
-        if waiter is None:
-            waiter = threading.Event()
-            _inflight[key] = waiter
-            owner = True
-    if not owner:
-        waiter.wait()
-        with _cache_lock:
-            hit = _cache.get(key)
-            if hit:
-                return hit[1]
-        # The original request failed; retry in this caller so errors remain
-        # visible to the existing provider error handling.
-        return cached(key, ttl, fn)
-    try:
-        val = fn()
-        with _cache_lock:
-            _cache[key] = (time.time() + ttl, val)
-            _cache.move_to_end(key)
-            while len(_cache) > MAX_CACHE_ENTRIES:
-                _cache.popitem(last=False)
-        return val
-    finally:
-        with _cache_lock:
-            event = _inflight.pop(key, None)
-            if event:
-                event.set()
+    return cache_manager.get_or_load("Store", key, ttl, fn, priority=1)
 
 
 # ---------------------------------------------------------------- opzioni (paese, lingua, chiavi)

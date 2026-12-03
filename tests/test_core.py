@@ -175,7 +175,8 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             barrier.wait()
             return {"categories": [{"path": "applications"}], "title": asset["appName"]}
 
-        with patch.object(epic_account, "_library_cache", {"at": 0.0, "games": []}), \
+        with patch.object(epic_account.cache_manager, "get", return_value=None), \
+             patch.object(epic_account.cache_manager, "put"), \
              patch.object(epic_account, "_get_access_token", return_value="test-access-token"), \
              patch.object(epic_account, "_epic_get", side_effect=library_page), \
              patch.object(epic_account, "_catalog_item", side_effect=catalog_item):
@@ -611,13 +612,17 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             game_id = os.path.normcase(os.path.realpath(game_path))
             data = {"settings": {"sgdb_key": "test-key", "emulation": {"ps1": {"games_dir": folder}}}}
             art = {"gid": "123", "cover": "https://img.test/cover.jpg", "background": "https://img.test/bg.jpg"}
-            with patch.object(server, "load_data", return_value=data), patch.object(server, "save_data"), \
+            with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server.cache_manager, "get", return_value=None), \
+                 patch.object(server.cache_manager, "put") as cache_put, \
                  patch.object(server.sgdb, "art_for", return_value=art) as lookup:
                 result = server.sgdb_art(game_id)
 
         lookup.assert_called_once_with("test-key", "Gran Turismo", None)
         self.assertEqual(result["cover"], art["cover"])
-        self.assertEqual(data["sgdb_cache"][game_id]["background"], art["background"])
+        cache_key, cached_art = cache_put.call_args.args[1:3]
+        self.assertEqual(cache_key, f"sgdb-art:{game_id}")
+        self.assertEqual(cached_art["background"], art["background"])
 
     def test_emu_artwork_editor_loads_steamgriddb_suggestions(self):
         with tempfile.TemporaryDirectory() as folder:

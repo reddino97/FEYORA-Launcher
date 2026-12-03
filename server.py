@@ -14,6 +14,7 @@ import urllib.parse
 import tempfile
 import threading
 import zipfile
+import io
 from html.parser import HTMLParser
 from typing import Optional, List, Dict, Any
 from contextlib import asynccontextmanager
@@ -31,6 +32,8 @@ import scanner
 import epic_account
 import sgdb
 import store
+import discord_social
+from cache_manager import cache_manager, memory_manager
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -113,6 +116,21 @@ def load_data() -> Dict[str, Any]:
             for k, v in DEFAULT_DATA.items():
                 if k not in data:
                     data[k] = json.loads(json.dumps(v))
+            legacy_sgdb = data.get("sgdb_cache")
+            if isinstance(legacy_sgdb, dict) and legacy_sgdb:
+                for game_id, artwork in legacy_sgdb.items():
+                    if not isinstance(artwork, dict) or not artwork.get("cover") or not artwork.get("background"):
+                        continue
+                    try:
+                        ttl = max(0, 7 * 86400 - (time.time() - float(artwork.get("ts", 0))))
+                    except (TypeError, ValueError):
+                        ttl = 0
+                    if ttl:
+                        cache_manager.put("Metadata", f"sgdb-art:{game_id}", artwork, ttl=ttl)
+            # Older versions kept this reconstructible metadata beside settings.
+            data["sgdb_cache"] = {}
+            if isinstance(legacy_sgdb, dict) and legacy_sgdb:
+                save_data(data)
             return data
         except Exception as e:
             print("Error loading launcher_data.json:", e)
@@ -187,10 +205,122 @@ def refresh_games_cache():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     refresh_games_cache()
+    memory_manager.start()
     print(f"Startup complete: {len(cached_games)} games detected.")
-    yield
+    try:
+        yield
+    finally:
+        memory_manager.stop()
 
 app = FastAPI(title="FEYORA Launcher", version="2.5.0", lifespan=lifespan)
+
+
+_IMAGE_PRESETS = {
+    "cover": ("Covers", (600, 800)),
+    "background": ("Backgrounds", (1920, 1080)),
+    "thumbnail": ("Thumbnails", (420, 280)),
+    "store": ("Store", (520, 340)),
+}
+_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp"}
+_IMAGE_PROCESSING = threading.BoundedSemaphore(2)
+
+
+def _validate_public_image_url(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("URL immagine non valida")
+    try:
+        addresses = {item[4][0] for item in socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)}
+        if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+            raise ValueError("Host immagine non pubblico")
+    except socket.gaierror as exc:
+        raise ValueError("Host immagine non raggiungibile") from exc
+    return url
+
+
+def _resize_image(source: bytes | str, bounds: tuple[int, int]) -> tuple[bytes, str]:
+    import warnings
+    from PIL import Image, ImageOps
+
+    source_stream = open(source, "rb") if isinstance(source, str) else io.BytesIO(source)
+    try:
+        with _IMAGE_PROCESSING, warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            Image.MAX_IMAGE_PIXELS = 16_000_000
+            with Image.open(source_stream) as image:
+                image.seek(0)
+                image = ImageOps.exif_transpose(image)
+                image.thumbnail(bounds, Image.Resampling.LANCZOS)
+                image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+                output = io.BytesIO()
+                image.save(output, format="WEBP", quality=82, method=4)
+                return output.getvalue(), "webp"
+    finally:
+        source_stream.close()
+
+
+def _fetch_cached_image(url: str, bounds: tuple[int, int]) -> tuple[bytes, str]:
+    current = url
+    source = bytearray()
+    for _ in range(6):
+        _validate_public_image_url(current)
+        with requests.get(current, headers={"User-Agent": "FEYORA-Launcher/1.0", "Accept": "image/avif,image/webp,image/*"},
+                          timeout=(4, 10), allow_redirects=False, stream=True) as response:
+            if response.is_redirect or response.is_permanent_redirect:
+                location = response.headers.get("Location")
+                if not location:
+                    raise ValueError("Reindirizzamento immagine non valido")
+                current = urllib.parse.urljoin(current, location)
+                continue
+            response.raise_for_status()
+            mime = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if mime not in _IMAGE_MIMES:
+                raise ValueError("La sorgente non restituisce un'immagine supportata")
+            declared_size = int(response.headers.get("Content-Length") or 0)
+            if declared_size > 20 * 1024 * 1024:
+                raise ValueError("Immagine troppo grande")
+            for block in response.iter_content(64 * 1024):
+                source.extend(block)
+                if len(source) > 20 * 1024 * 1024:
+                    raise ValueError("Immagine troppo grande")
+            break
+    else:
+        raise ValueError("Troppi reindirizzamenti immagine")
+    try:
+        return _resize_image(bytes(source), bounds)
+    except Exception as exc:
+        raise ValueError("Immagine corrotta o non decodificabile") from exc
+
+
+@app.get("/api/cache/image")
+def cached_image(url: str = Query(..., max_length=4096), preset: str = Query("cover")):
+    preset = preset if preset in _IMAGE_PRESETS else "cover"
+    category, bounds = _IMAGE_PRESETS[preset]
+    try:
+        path, extension = cache_manager.get_file_or_load(
+            category, (preset, url), None, lambda: _fetch_cached_image(url, bounds))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Impossibile caricare questa immagine") from exc
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/cache/user-image")
+def cached_user_image(filename: str = Query(..., max_length=255), preset: str = Query("cover")):
+    preset = preset if preset in _IMAGE_PRESETS else "cover"
+    if not filename or os.path.basename(filename) != filename:
+        raise HTTPException(status_code=400, detail="Nome immagine non valido")
+    source = os.path.realpath(os.path.join(COVERS_DIR, filename))
+    if os.path.commonpath((os.path.realpath(COVERS_DIR), source)) != os.path.realpath(COVERS_DIR) or not os.path.isfile(source):
+        raise HTTPException(status_code=404, detail="Immagine non trovata")
+    category, bounds = _IMAGE_PRESETS[preset]
+    stat = os.stat(source)
+    try:
+        path, _ = cache_manager.get_file_or_load(
+            category, ("user-file", filename, stat.st_mtime_ns, stat.st_size, preset), None,
+            lambda: _resize_image(source, bounds))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Impossibile elaborare questa immagine") from exc
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, max-age=86400"})
 
 @app.middleware("http")
 async def local_guard(request: Request, call_next):
@@ -1233,6 +1363,7 @@ def emulator_launch(payload: Dict[str, Any] = Body(...)):
         else:
             args = [executable, "--fullscreen", game_path]
         subprocess.Popen(args, cwd=install_dir, shell=False)
+        cache_manager.set_game_mode(True)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Avvio del gioco non riuscito: {exc}")
     return {"status": "launched", "name": os.path.splitext(os.path.basename(game_path))[0]}
@@ -1365,8 +1496,6 @@ def emulator_update(payload: Optional[Dict[str, Any]] = None):
             "updated": True, "install_dir": install_dir, "executable": executable}
 
 
-# Steam owned games are held only in memory; credentials remain in FEYORA's local settings.
-_steam_library_cache = {"at": 0, "steam_id": "", "games": []}
 _steam_setup_lock = threading.RLock()
 _steam_setup = None
 def _request_steam_owned_games(key, steam_id):
@@ -1385,11 +1514,14 @@ def _steam_owned_games(force=False):
     key, steam_id = st.get("steam_web_api_key", ""), str(st.get("steam_id", "")).strip()
     if not key or not steam_id:
         raise HTTPException(status_code=400, detail="Configura Steam ID e chiave Web API nelle impostazioni Libreria.")
-    if not force and _steam_library_cache["steam_id"] == steam_id and time.time() - _steam_library_cache["at"] < 300:
-        return _steam_library_cache["games"]
+    cache_id = f"steam-owned-games:{steam_id}"
+    if not force:
+        hit = cache_manager.get("Metadata", cache_id)
+        if hit is not None:
+            return hit
     try:
         games = _request_steam_owned_games(key, steam_id)
-        _steam_library_cache.update(at=time.time(), steam_id=steam_id, games=games)
+        cache_manager.put("Metadata", cache_id, games, ttl=300, priority=1)
         return games
     except HTTPException:
         raise
@@ -2051,7 +2183,7 @@ def _steam_setup_apply_key(pair, key):
                 or time.time() >= pair["expires"]):
             raise HTTPException(status_code=400, detail="La sessione QR è scaduta. Riprova da FEYORA.")
         save_data(data)
-        _steam_library_cache.update(at=time.time(), steam_id=steam_id, games=games)
+        cache_manager.put("Metadata", f"steam-owned-games:{steam_id}", games, ttl=300, priority=1)
         pair["status"] = "complete"
         pair["completed_at"] = time.time()
 
@@ -2084,7 +2216,7 @@ def steam_library_set_key(payload: Dict[str, Any] = Body(...)):
         save_data(data)
     if not key:
         st["steam_web_api_key"] = ""
-        _steam_library_cache.update(at=0, steam_id="", games=[])
+        cache_manager.delete("Metadata", f"steam-owned-games:{steam_id}")
         save_data(data)
         return {"ok": True, "enabled": False}
     if not re.fullmatch(r"[a-fA-F0-9]{32}", key):
@@ -2223,6 +2355,8 @@ def launch_game(payload: Dict[str, Any] = Body(...)):
                 subprocess.Popen([launch_exe], cwd=os.path.dirname(launch_exe) or None, shell=False)
         else:
             raise Exception("No valid executable or launch URI found")
+
+        cache_manager.set_game_mode(True)
 
         # Record play statistics only after the launcher accepted the request.
         now_ts = int(time.time())
@@ -2557,7 +2691,7 @@ def get_telemetry():
 #            winrt-Windows.Foundation.Collections
 # Se i pacchetti mancano (o non sei su Windows) il widget mostra "non disponibile".
 # ---------------------------------------------------------------------------
-_thumb_cache: Dict[str, Any] = {"key": None, "data": None, "mime": "image/jpeg"}
+_thumb_cache: Dict[str, Any] = {"key": None, "path": None, "mime": "image/jpeg"}
 
 async def _media_session():
     from winrt.windows.media.control import (
@@ -2579,22 +2713,33 @@ async def get_media():
     except Exception as e:
         return {"available": False, "reason": f"{type(e).__name__}"}
     if sess is None:
+        _thumb_cache.update(key=None, path=None, mime="image/jpeg")
         return {"available": True, "active": False}
     try:
         props = await sess.try_get_media_properties_async()
         pb = sess.get_playback_info()
         tl = sess.get_timeline_properties()
         key = f"{props.artist}|{props.album_title}|{props.title}"
-        if props.thumbnail is not None and _thumb_cache["key"] != key:
+        if _thumb_cache["key"] != key:
+            _thumb_cache.update(key=key, path=None, mime="image/jpeg")
+            cached_thumb = cache_manager.get_file("Widgets", f"spotify-thumb:{key}")
+            if cached_thumb:
+                suffix = cached_thumb[1].lower()
+                mime = "image/webp" if suffix == "webp" else "image/png" if suffix == "png" else "image/jpeg"
+                _thumb_cache.update(path=cached_thumb[0], mime=mime)
+        if props.thumbnail is not None and not _thumb_cache.get("path"):
             try:
                 from winrt.windows.storage.streams import Buffer, InputStreamOptions
                 stream = await props.thumbnail.open_read_async()
                 buf = Buffer(stream.size)
                 await stream.read_async(buf, stream.size, InputStreamOptions.READ_AHEAD)
-                _thumb_cache.update(key=key, data=bytes(memoryview(buf)),
-                                    mime=stream.content_type or "image/jpeg")
+                raw = bytes(memoryview(buf))
+                content_type = stream.content_type or "image/jpeg"
+                suffix = "png" if "png" in content_type else "webp" if "webp" in content_type else "jpg"
+                path = cache_manager.put_file("Widgets", f"spotify-thumb:{key}", raw, suffix)
+                _thumb_cache.update(path=path, mime=content_type)
             except Exception:
-                _thumb_cache.update(key=key, data=None)
+                _thumb_cache.update(path=None)
         is_playing = False
         try:
             if pb and hasattr(pb, 'playback_status'):
@@ -2622,7 +2767,7 @@ async def get_media():
             "playing": is_playing,
             "position": pos_sec,
             "duration": dur_sec,
-            "has_thumb": bool(_thumb_cache["data"]) and _thumb_cache["key"] == key,
+            "has_thumb": bool(_thumb_cache.get("path")) and _thumb_cache["key"] == key,
             "key": key,
         }
     except Exception as e:
@@ -2631,9 +2776,16 @@ async def get_media():
 @app.get("/api/media/thumb")
 def get_media_thumb():
     from fastapi.responses import Response
-    if not _thumb_cache["data"]:
+    cached = _thumb_cache.get("path")
+    if not cached or not os.path.isfile(cached):
         return Response(status_code=404)
-    return Response(content=_thumb_cache["data"], media_type=_thumb_cache["mime"])
+    return FileResponse(cached, media_type=_thumb_cache["mime"], headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.post("/api/media/idle")
+def release_media_thumbnail():
+    _thumb_cache.update(key=None, path=None, mime="image/jpeg")
+    return {"ok": True}
 
 @app.post("/api/media/control")
 async def media_control(payload: Dict[str, Any] = Body(...)):
@@ -2676,6 +2828,23 @@ def install_launcher(payload: Dict[str, Any] = Body(...)):
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Impossibile aprire il download: {e}")
     return {"ok": True, "launcher": key, "url": url}
+
+@app.get("/api/discord/social/status")
+def discord_social_status():
+    return discord_social.status()
+
+@app.post("/api/discord/social/connect")
+def discord_social_connect():
+    return discord_social.authorize()
+
+@app.get("/api/discord/social/friends")
+def discord_social_friends():
+    return discord_social.friends()
+
+@app.post("/api/discord/social/disconnect")
+def discord_social_disconnect():
+    discord_social.stop()
+    return {"ok": True}
 
 @app.post("/api/open")
 def open_external(payload: Dict[str, Any] = Body(...)):
@@ -2727,13 +2896,12 @@ def sgdb_art(id: str = Query(...), force: bool = False):
     key = (data.get("settings") or {}).get("sgdb_key")
     if not key:
         return {"enabled": False}
-    cache = data.setdefault("sgdb_cache", {})
-    hit = cache.get(id)
+    hit = None if force else cache_manager.get("Metadata", f"sgdb-art:{id}")
     # Riusa solo una cache completa. Una risposta parziale (o vuota) deve
     # poter essere ritentata, altrimenti un errore temporaneo di SGDB resta
     # invisibile fino alla scadenza della cache.
     cache_complete = bool(hit and hit.get("cover") and hit.get("background"))
-    if cache_complete and not force and time.time() - hit.get("ts", 0) < 7 * 86400:
+    if cache_complete:
         return {"enabled": True, **hit}
     game = next((g for g in cached_games + data.get("custom_games", []) if g["id"] == id), None)
     if not game:
@@ -2747,8 +2915,8 @@ def sgdb_art(id: str = Query(...), force: bool = False):
     except Exception:
         return {"enabled": True, "error": "offline"}   # niente cache: si riprova al prossimo avvio
     art["ts"] = int(time.time())
-    cache[id] = art
-    save_data(data)
+    if art.get("cover") and art.get("background"):
+        cache_manager.put("Metadata", f"sgdb-art:{id}", art, ttl=7 * 86400)
     return {"enabled": True, **art}
 
 # ==================== APP / GIOCHI PERSONALIZZATI ====================
@@ -2819,6 +2987,7 @@ def store_search(q: str = Query("")):
 @app.get("/api/store/diagnose")
 def store_diagnose():
     store.clear_cache()
+    n += cache_manager.clear("Store")
     return store.diagnose(_store_opts())
 
 @app.post("/api/itad/key")
@@ -2868,6 +3037,53 @@ def system_info():
             "autostart_supported": bool(_winreg and sys.platform == "win32")}
 
 
+@app.get("/api/system/diagnostics")
+def system_diagnostics():
+    stats = cache_manager.diagnostics()
+    if not stats.get("diagnostics_enabled"):
+        return {"enabled": False}
+    processes = []
+    total_rss = 0
+    total_private = 0
+    total_committed = 0
+    try:
+        root = psutil.Process(os.getpid())
+        process_list = [root, *root.children(recursive=True)]
+    except Exception:
+        process_list = []
+    for process in process_list:
+        try:
+            info = process.memory_info()
+            full = process.memory_full_info()
+            rss = int(info.rss)
+            private = int(getattr(full, "uss", getattr(info, "private", 0)))
+            committed = int(info.vms)
+            total_rss += rss
+            total_private += private
+            total_committed += committed
+            processes.append({"pid": process.pid, "name": process.name(), "working_set_bytes": rss,
+                              "private_bytes": private, "committed_bytes": committed,
+                              "cpu_percent": process.cpu_percent(interval=None)})
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    try:
+        cpu = psutil.cpu_percent(interval=None)
+        system_ram = psutil.virtual_memory()
+    except Exception:
+        cpu, system_ram = 0.0, None
+    return {"enabled": True, "sampled_at": int(time.time()), "process_count": len(processes),
+            "working_set_bytes": total_rss, "private_bytes": total_private,
+            "committed_bytes": total_committed, "cpu_percent": cpu,
+            "system_memory_percent": system_ram.percent if system_ram else None,
+            "cache": stats, "processes": processes}
+
+
+@app.post("/api/system/memory-mode")
+def set_memory_mode(payload: Dict[str, Any] = Body(...)):
+    memory_manager.cache.set_game_mode(bool(payload.get("active")))
+    return {"ok": True}
+
+
 @app.get("/api/system/autostart")
 def autostart_get():
     if not (_winreg and sys.platform == "win32"):
@@ -2915,6 +3131,13 @@ def clear_cache():
     data["sgdb_cache"] = {}
     save_data(data)
     store.clear_cache()
+    n += cache_manager.clear("Metadata")
+    n += cache_manager.clear("Thumbnails")
+    n += cache_manager.clear("Backgrounds")
+    n += cache_manager.clear("Covers")
+    n += cache_manager.clear("Widgets")
+    n += cache_manager.clear("Temporary")
+    n += cache_manager.clear("Emulators")
     return {"ok": True, "cleared": n}
 
 

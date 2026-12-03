@@ -9,4 +9,34 @@ stitch_temp/
 data/launcher_data.json
 *.log
 .env
+.env.*
+!.env.example
 .DS_Store
+
+# Discord Social SDK: keep the official package outside this checkout.
+# These guards also catch accidental local copies placed in the repository.
+/discord-social-sdk/
+/DiscordSocialSDK/
+/vendor/discord-social-sdk/
+**/discord_social_sdk/
+**/discord_social_sdk/**
+**/discord-social-sdk-*/
+**/DiscordSocialSDK*/
+**/discordpp.h
+**/discord_partner_sdk.dll
+**/discord_partner_sdk.lib
+**/discord_social_sdk.dll
+**/discord_bridge.dll
+**/discord_bridge.lib
+**/discord_social_bridge.exp
+**/discord_social_bridge.lib
+**/discord_social_bridge.obj
+**/discord_social_enabled.flag
+
+# Local secrets and signing material
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.*
+credentials.*
