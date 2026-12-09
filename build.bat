@@ -36,6 +36,8 @@ echo === [2/4] Compilo l'integrazione Discord opzionale ===
 set "DISCORD_SDK_ROOT=%DISCORD_SOCIAL_SDK_ROOT%"
 if not defined DISCORD_SDK_ROOT if exist "%LOCALAPPDATA%\FEYORA\dependencies\discord-social-sdk\1.11.24259\discord_social_sdk\include\discordpp.h" set "DISCORD_SDK_ROOT=%LOCALAPPDATA%\FEYORA\dependencies\discord-social-sdk\1.11.24259\discord_social_sdk"
 set "DISCORD_BRIDGE_ENABLED="
+:: SDK locale presente: integrazione inclusa salvo disattivazione esplicita con 0.
+if not defined FEYORA_DISCORD_SOCIAL_ENABLED if defined DISCORD_SDK_ROOT set "FEYORA_DISCORD_SOCIAL_ENABLED=1"
 if "%FEYORA_DISCORD_SOCIAL_ENABLED%"=="1" (
     if defined DISCORD_SDK_ROOT (
         call scripts\build_discord_bridge.bat "%DISCORD_SDK_ROOT%"
@@ -54,6 +56,23 @@ echo === [3/4] Creo l'exe con PyInstaller ===
 %PYTHON_CMD% -m PyInstaller --noconfirm --clean feyora.spec
 if errorlevel 1 goto :fail
 if not exist "dist\FEYORA\FEYORA.exe" goto :fail
+echo === Compilo il bridge LibreHardwareMonitor ===
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_performance_sensors.ps1
+if errorlevel 1 goto :fail
+del /q "dist\FEYORA\guide_input_bridge.dll" 2>nul
+del /q "build\guide_input_bridge.dll" 2>nul
+echo === Compilo il bridge GameInput per il tasto Guida (facoltativo) ===
+call scripts\build_hud_guide_bridge.bat
+if errorlevel 1 (
+    echo GameInput bridge non compilato: resta disponibile la combinazione controller alternativa.
+) else (
+    copy /y "build\guide_input_bridge.dll" "dist\FEYORA\guide_input_bridge.dll" >nul
+    if errorlevel 1 goto :fail
+)
+echo.
+echo === Compilo il widget Xbox Game Bar ===
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_hud_widget.ps1
+if errorlevel 1 goto :fail
 if defined DISCORD_BRIDGE_ENABLED (
     copy /y "build\discord_bridge.dll" "dist\FEYORA\discord_bridge.dll" >nul
     if errorlevel 1 goto :fail

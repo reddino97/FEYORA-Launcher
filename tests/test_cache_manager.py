@@ -21,6 +21,13 @@ class CacheManagerTests(unittest.TestCase):
         self.cache.clear()
         self.temp_dir.cleanup()
 
+    def test_verified_file_bookkeeping_is_bounded(self):
+        for index in range(5000):
+            self.cache._remember_verified((str(index), 100, index))
+        self.assertEqual(len(self.cache._verified_files), 4096)
+        self.assertNotIn(("0", 100, 0), self.cache._verified_files)
+        self.assertIn(("4999", 100, 4999), self.cache._verified_files)
+
     def test_json_is_shared_between_ram_and_disk_and_expires(self):
         value = {"games": ["one", "two"]}
         self.assertTrue(self.cache.put("Store", "home", value, ttl=1))

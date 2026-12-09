@@ -36,6 +36,10 @@ add_submodules("uvicorn")
 # widget Spotify (Windows media controls). Import dentro le funzioni: li dichiaro a mano.
 add_submodules("winrt")
 hiddenimports += [
+    # Provider imported lazily by the standalone HUD host.
+    "magpie_provider",
+    "hud_renderer",
+    "performance_monitor",
     "winrt.system",
     "winrt.windows.foundation",
     "winrt.windows.foundation.collections",

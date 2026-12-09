@@ -85,6 +85,43 @@ def focus_existing_window():
         logging.exception("Impossibile portare in primo piano la finestra esistente")
 
 
+def _hud_action_argument():
+    """Returns a supported action requested by the optional Game Bar widget."""
+    import urllib.parse
+    from gamebar_widget_actions import GAMEBAR_WIDGET_ACTION_IDS, GAMEBAR_WIDGET_MAGPIE_MODE_BASE
+    for arg in sys.argv[1:]:
+        parsed = urllib.parse.urlparse(arg)
+        # Older FEYORA Home packages used this shorter URI. Keep it working
+        # while current Home and the Game Bar widget share the action route.
+        if parsed.scheme == "feyora-hud" and parsed.netloc == "launch":
+            return GAMEBAR_WIDGET_ACTION_IDS.get("launcher")
+        if parsed.scheme == "feyora-hud" and parsed.netloc == "action":
+            action = urllib.parse.unquote(parsed.path.lstrip("/"))
+            if action in GAMEBAR_WIDGET_ACTION_IDS:
+                return GAMEBAR_WIDGET_ACTION_IDS[action]
+            if action.startswith("magpie_mode_"):
+                try:
+                    index = int(action[len("magpie_mode_"):])
+                    return GAMEBAR_WIDGET_MAGPIE_MODE_BASE + index if index >= 0 else None
+                except ValueError:
+                    return None
+    return None
+
+
+def _dispatch_hud_action(action):
+    if not action:
+        return False
+    import ctypes
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    hwnd = user32.FindWindowW("FEYORA_HUD_WINDOW", None)
+    if not hwnd:
+        return False
+    return bool(user32.PostMessageW(hwnd, 0x8000 + 20, action, 0))
+
+
 # ---------------------------------------------------------------- server interno
 def start_server():
     """Avvia FastAPI su una porta libera. Ritorna (uvicorn_server, port, token) o None."""
@@ -190,12 +227,19 @@ def make_file_dialog(window):
 
 
 def main():
+    if "--feyora-hud-host" in sys.argv:
+        setup_logging()
+        logging.info("Avvio processo nativo FEYORA HUD")
+        from hud_host import run as run_hud_host
+        return run_hud_host()
     setup_logging()
     logging.info("Avvio FEYORA (frozen=%s, dati in %s)", paths.FROZEN, paths.DATA_DIR)
+    widget_action = _hud_action_argument()
 
     if already_running():
         logging.info("Istanza gia' in esecuzione: porto in primo piano quella esistente")
-        focus_existing_window()
+        if not _dispatch_hud_action(widget_action):
+            focus_existing_window()
         return 0
 
     started = start_server()
@@ -206,6 +250,31 @@ def main():
 
     import webview
     import server
+
+    from gamebar_settings import GameBarSettings
+    from hud_manager import HudManager
+    settings = server._settings_with_defaults(server.load_data())
+    manager = HudManager(GameBarSettings(), settings.get("hud_keyboard_shortcut", "ctrl_alt_f10"),
+                         settings.get("hud_controller_combo", "start_select"),
+                         f"http://{server.HOST}:{port}/api/media/control", token,
+                         f"http://{server.HOST}:{port}", settings.get("hud_mode", "native"))
+    server.hud_controller = manager
+    # Game Bar is a separate client: it must work even when native HUD is off.
+    from gamebar_service import GameBarService
+    widget_service = None
+    try:
+        widget_service = GameBarService(f"http://{server.HOST}:{port}", token)
+        widget_service.start()
+    except Exception:
+        logging.exception("Impossibile inizializzare i servizi dell'estensione Game Bar")
+    try:
+        hud_enabled = bool(server._settings_with_defaults(server.load_data()).get("hud_enabled"))
+        # Also repairs a stale Game Bar state after an interrupted launcher exit.
+        manager.set_enabled(hud_enabled, settings.get("hud_mode", "native"))
+        if widget_action:
+            _dispatch_hud_action(widget_action)
+    except Exception:
+        logging.exception("Impossibile inizializzare FEYORA HUD")
 
     try:
         start_fs = bool(server._settings_with_defaults(server.load_data()).get("start_fullscreen", True))
@@ -226,7 +295,15 @@ def main():
     api._window = window
     server.file_dialog_hook = make_file_dialog(window)
 
-    webview.start(gui="edgechromium", debug=False)
+    try:
+        webview.start(gui="edgechromium", debug=False)
+    finally:
+        if widget_service:
+            widget_service.close()
+    try:
+        manager.set_enabled(False)
+    except Exception:
+        logging.exception("Impossibile arrestare FEYORA HUD alla chiusura del launcher")
     srv.should_exit = True
     return 0
 
@@ -236,6 +313,7 @@ if __name__ == "__main__":
         code = main()
     except Exception:
         logging.exception("Errore fatale")
-        fatal("FEYORA si e' chiuso a causa di un errore.\n\nDettagli nel file:\n" + paths.LOG_FILE)
+        if "--feyora-hud-host" not in sys.argv:
+            fatal("FEYORA si e' chiuso a causa di un errore.\n\nDettagli nel file:\n" + paths.LOG_FILE)
         code = 1
     sys.exit(code)

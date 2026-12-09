@@ -9,6 +9,11 @@ class GamepadEngine {
     this.repeatInterval = 130;
     this.deadzone = 0.35;
     this.pollTimer = null;
+    this.hudStateTimer = null;
+    this.hudSuppressed = false;
+    this.systemButtonState = { start: false, select: false };
+    this.systemButtonPending = null;
+    this.systemButtonChordActive = false;
     this.rumbleEnabled = true;
     this.rumbleScale = 1;
 
@@ -156,6 +161,30 @@ class GamepadEngine {
       this.pollTimer = setTimeout(poll, delay);
     };
     this.pollTimer = setTimeout(poll, 0);
+    const syncHudState = async () => {
+      try {
+        const response = await fetch('/api/hud/visibility', { cache: 'no-store' });
+        if (response.ok) {
+          const state = await response.json();
+          const suppressed = !!state.visible;
+          if (suppressed !== this.hudSuppressed) {
+            this.hudSuppressed = suppressed;
+            if (suppressed) {
+              // The HUD hotkey is Start+Select. Cancel any delayed standalone
+              // action before it can open a launcher modal after focus changes.
+              if (this.systemButtonPending) clearTimeout(this.systemButtonPending.timer);
+              this.systemButtonPending = null;
+              this.systemButtonChordActive = true;
+            }
+            this.lastState = {};
+            this.nextRepeat = {};
+          }
+        }
+      } catch (_) {}
+      const foreground = document.visibilityState !== 'hidden' && document.hasFocus();
+      this.hudStateTimer = setTimeout(syncHudState, foreground ? 150 : 1000);
+    };
+    this.hudStateTimer = setTimeout(syncHudState, 0);
   }
 
   getActivePad() {
@@ -168,6 +197,11 @@ class GamepadEngine {
   }
 
   pollGamepad() {
+    if (this.hudSuppressed) {
+      this.lastState = {};
+      this.nextRepeat = {};
+      return;
+    }
     if (document.visibilityState === 'hidden' || !document.hasFocus()) return;
     const pad = this.getActivePad();
     if (!pad) return;
@@ -198,9 +232,35 @@ class GamepadEngine {
     this.checkEdge('lt', btn(6), true, () => this.handleAction('lt'));
     this.checkEdge('rt', btn(7), true, () => this.handleAction('rt'));
 
-    this.checkEdge('select', btn(8), false, () => this.handleAction('select'));
-    this.checkEdge('start', btn(9), false, () => this.handleAction('start'));
+    this.checkStartSelect(btn(9), btn(8));
     this.checkEdge('l3', btn(10), false, () => this.handleAction('l3'));
+  }
+
+  checkStartSelect(start, select) {
+    const previous = this.systemButtonState;
+    this.systemButtonState = { start, select };
+
+    if (start && select) {
+      if (this.systemButtonPending) clearTimeout(this.systemButtonPending.timer);
+      this.systemButtonPending = null;
+      this.systemButtonChordActive = true;
+      return;
+    }
+    if (this.systemButtonChordActive) {
+      if (!start && !select) this.systemButtonChordActive = false;
+      return;
+    }
+
+    const pressed = start && !previous.start ? 'start' : select && !previous.select ? 'select' : null;
+    if (pressed && !this.systemButtonPending) {
+      const pending = { action: pressed, timer: null };
+      pending.timer = setTimeout(() => {
+        if (this.systemButtonPending !== pending) return;
+        this.systemButtonPending = null;
+        if (!this.hudSuppressed && !this.systemButtonChordActive) this.handleAction(pending.action);
+      }, 160);
+      this.systemButtonPending = pending;
+    }
   }
 
   checkEdge(name, isPressed, canRepeat, callback) {

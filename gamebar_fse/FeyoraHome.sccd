@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Development-only descriptor: requires Windows Developer Mode.
+     Distribution outside Developer Mode requires capability-owner approval.
+     See Microsoft Learn: Hardware Support App, Steps for App Developers. -->
+<CustomCapabilityDescriptor xmlns="http://schemas.microsoft.com/appx/2016/sccd">
+  <CustomCapabilities>
+    <CustomCapability Name="Microsoft.appCategory.gamingHome_8wekyb3d8bbwe" />
+  </CustomCapabilities>
+  <AuthorizedEntities>
+    <AuthorizedEntity AppPackageFamilyName="Feyora.FseHome_jxwbefn79z6j2" CertificateSignatureHash="0000000000000000000000000000000000000000000000000000000000000000" />
+  </AuthorizedEntities>
+  <DeveloperModeOnly Value="true" />
+  <Catalog>FFFF</Catalog>
+</CustomCapabilityDescriptor>

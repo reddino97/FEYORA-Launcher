@@ -8,6 +8,7 @@ import socket
 import secrets
 import shutil
 import hashlib
+import glob
 import webbrowser
 import subprocess
 import urllib.parse
@@ -28,6 +29,7 @@ import segno
 import ipaddress
 
 import paths
+import download_progress
 import scanner
 import epic_account
 import sgdb
@@ -49,6 +51,8 @@ paths.ensure_dirs()
 SESSION_TOKEN: Optional[str] = None
 SESSION_COOKIE = "feyora_session"
 file_dialog_hook = None
+hud_controller = None
+hud_overlay_visible = False
 DATA_LOCK = threading.RLock()
 
 DEFAULT_DATA = {
@@ -91,6 +95,11 @@ DEFAULT_DATA = {
         "sfx_volume": 70,
         "rumble_strength": 100,
         "start_fullscreen": True,
+        "hud_enabled": False,
+        "hud_mode": "native",
+        "hud_keyboard_shortcut": "ctrl_alt_f10",
+        "hud_controller_combo": "start_select",
+        "magpie_games": [],
         "store_country": "IT",
         "store_enabled": {"steam": True, "epic": True, "xbox": True},
         "store_favorites": [],
@@ -213,6 +222,35 @@ async def lifespan(app: FastAPI):
         memory_manager.stop()
 
 app = FastAPI(title="FEYORA Launcher", version="2.5.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def track_download(request: Request, call_next):
+    tracked = {"/api/emu/install", "/api/emu/update", "/api/system/update-components",
+               "/api/system/update-start"}
+    key = request.headers.get("X-Feyora-Download", "")
+    if request.method != "POST" or request.url.path not in tracked or not re.fullmatch(r"[a-zA-Z0-9-]{16,64}", key):
+        return await call_next(request)
+    if not download_progress.begin(key):
+        return JSONResponse({"detail": "Operazione già presente o troppi download recenti."}, status_code=409)
+    token = download_progress.current.set(key)
+    try:
+        response = await call_next(request)
+        download_progress.report("complete" if response.status_code < 400 else "error")
+        return response
+    except BaseException:
+        download_progress.report("error")
+        raise
+    finally:
+        download_progress.current.reset(token)
+
+
+@app.get("/api/downloads/{key}")
+async def download_status(key: str):
+    state = download_progress.snapshot(key)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Operazione non ancora disponibile")
+    return state
 
 
 _IMAGE_PRESETS = {
@@ -452,10 +490,39 @@ def get_settings():
     st["epic_library_enabled"] = epic_account.is_connected()
     return st
 
+@app.get("/api/hud/visibility")
+def get_hud_visibility():
+    return {"visible": bool(hud_overlay_visible)}
+
+@app.post("/api/hud/visibility")
+def set_hud_visibility(payload: Dict[str, Any] = Body(...)):
+    global hud_overlay_visible
+    hud_overlay_visible = bool(payload.get("visible", False))
+    return {"visible": hud_overlay_visible}
+
 @app.post("/api/settings")
 def update_settings(payload: Dict[str, Any] = Body(...)):
     data = load_data()
     cur_settings = data.setdefault("settings", {})
+    if "hud_mode" in payload and payload["hud_mode"] not in ("native", "xbox"):
+        raise HTTPException(status_code=400, detail="Modalità HUD non valida")
+    if "hud_enabled" in payload or "hud_mode" in payload:
+        enabled = bool(payload.get("hud_enabled", cur_settings.get("hud_enabled", False)))
+        mode = payload.get("hud_mode", cur_settings.get("hud_mode", "native"))
+        if hud_controller is None:
+            if enabled:
+                raise HTTPException(status_code=503, detail="HUD non disponibile in questa sessione")
+        else:
+            try:
+                hud_controller.set_enabled(enabled, mode)
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+    elif any(key in payload for key in ("hud_keyboard_shortcut", "hud_controller_combo")) and hud_controller:
+        try:
+            hud_controller.configure({key: payload[key] for key in
+                                      ("hud_keyboard_shortcut", "hud_controller_combo") if key in payload})
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
     # la chiave SteamGridDB si cambia solo da /api/sgdb/key
     for k, v in payload.items():
         if k in ("sgdb_key", "sgdb_enabled", "itad_key", "itad_enabled", "steam_web_api_key", "steam_library_enabled", "epic_library_enabled"):
@@ -966,9 +1033,11 @@ def _install_duckstation(force_update=False):
                         raise ValueError("Il pacchetto DuckStation supera il limite di sicurezza.")
                     digest.update(chunk)
                     output.write(chunk)
+                    download_progress.report("downloading", downloaded, content_length or 0)
             if digest.hexdigest() != expected_digest:
                 raise ValueError("Il checksum del pacchetto DuckStation non corrisponde: download scartato.")
             os.makedirs(extract_path, exist_ok=True)
+            download_progress.report("installing")
             _safe_extract_emulator(archive_path, extract_path)
             if os.path.isdir(install_dir) and executable:
                 shutil.copytree(extract_path, install_dir, dirs_exist_ok=True)
@@ -1164,10 +1233,12 @@ def _install_emulator(platform: str, force_update=False):
                         raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
                     digest.update(chunk)
                     output.write(chunk)
+                    download_progress.report("downloading", downloaded, content_length or 0)
             if package["digest"] and digest.hexdigest() != package["digest"]:
                 raise ValueError("Il checksum del pacchetto emulatore non corrisponde: download annullato.")
 
             os.makedirs(extract_path, exist_ok=True)
+            download_progress.report("installing")
             _safe_extract_package(archive_path, extract_path, package["format"])
             executable_name = EMU_EXECUTABLES[emulator][1]
             if not any(filename.casefold() == executable_name.casefold()
@@ -3019,7 +3090,10 @@ try:
 except ImportError:  # non Windows
     _winreg = None
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.0.4"
+FEYORA_RELEASES_API = "https://api.github.com/repos/reddino97/FEYORA-Launcher/releases/latest"
+FEYORA_RELEASE_DOWNLOAD_PREFIX = "https://github.com/reddino97/FEYORA-Launcher/releases/download/"
+FEYORA_MAX_INSTALLER_SIZE = 300 * 1024 * 1024
 
 
 def _autostart_cmd():
@@ -3035,6 +3109,137 @@ def system_info():
     return {"version": APP_VERSION, "frozen": paths.FROZEN, "data_dir": paths.DATA_DIR, "log_file": paths.LOG_FILE,
             "platform": sys.platform, "python": sys.version.split()[0], "games": len(cached_games),
             "autostart_supported": bool(_winreg and sys.platform == "win32")}
+
+
+def _latest_feyora_release():
+    if not paths.FROZEN or sys.platform != "win32":
+        return None
+    request = urllib.request.Request(
+        FEYORA_RELEASES_API,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "FEYORA-Launcher-Updater"},
+    )
+    with urllib.request.urlopen(request, timeout=8) as response:
+        release = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
+    if release.get("draft") or release.get("prerelease"):
+        return None
+    tag = str(release.get("tag_name", ""))
+    match = re.fullmatch(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag)
+    if not match:
+        return None
+    version = ".".join(match.groups())
+    current = tuple(int(part) for part in APP_VERSION.split("."))
+    candidate = tuple(int(part) for part in match.groups())
+    if candidate <= current:
+        return None
+    expected_name = f"FEYORA-Setup-{version}.exe"
+    asset = next((item for item in release.get("assets", []) if item.get("name") == expected_name), None)
+    if not asset:
+        return None
+    digest = str(asset.get("digest", ""))
+    if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+        return None
+    download_url = str(asset.get("browser_download_url", ""))
+    if not download_url.startswith(FEYORA_RELEASE_DOWNLOAD_PREFIX):
+        return None
+    size = int(asset.get("size") or 0)
+    if size <= 0 or size > FEYORA_MAX_INSTALLER_SIZE:
+        return None
+    return {"version": version, "tag": tag, "name": expected_name,
+            "digest": digest.split(":", 1)[1].lower(), "size": size,
+            "url": download_url, "notes": str(release.get("body") or "")[:1200]}
+
+
+@app.get("/api/system/update-check")
+def check_feyora_update():
+    try:
+        release = _latest_feyora_release()
+        if not release:
+            return {"available": False}
+        return {"available": True, "version": release["version"], "notes": release["notes"]}
+    except Exception as exc:
+        logging.info("Controllo aggiornamenti FEYORA non riuscito: %s", exc)
+        return {"available": False}
+
+
+def _ps_quote(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+@app.post("/api/system/update-start")
+def start_feyora_update():
+    if not paths.FROZEN or sys.platform != "win32":
+        raise HTTPException(status_code=400, detail="Aggiornamento disponibile solo nell'app installata su Windows")
+    try:
+        release = _latest_feyora_release()
+        if not release:
+            raise HTTPException(status_code=404, detail="Non è disponibile una nuova release FEYORA completa.")
+        request = urllib.request.Request(
+            release["url"], headers={"User-Agent": "FEYORA-Launcher-Updater"}
+        )
+        fd, installer_path = tempfile.mkstemp(prefix="FEYORA-Setup-", suffix=".exe")
+        digest = hashlib.sha256()
+        total = 0
+        try:
+            with os.fdopen(fd, "wb") as target, urllib.request.urlopen(request, timeout=30) as response:
+                final_host = urllib.parse.urlparse(response.geturl()).hostname or ""
+                if final_host not in ("github.com", "release-assets.githubusercontent.com"):
+                    raise ValueError("Il download non proviene dai server ufficiali di GitHub.")
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > release["size"] or total > FEYORA_MAX_INSTALLER_SIZE:
+                        raise ValueError("La dimensione dell'installer non corrisponde alla release.")
+                    digest.update(chunk)
+                    target.write(chunk)
+                    download_progress.report("downloading", total, release["size"])
+            if total != release["size"] or digest.hexdigest() != release["digest"]:
+                raise ValueError("Verifica dell'installer non riuscita: il file non corrisponde alla release.")
+        except Exception:
+            try:
+                os.unlink(installer_path)
+            except OSError:
+                pass
+            raise
+
+        download_progress.report("installing")
+        app_exe = os.path.abspath(sys.executable)
+        app_dir = os.path.dirname(app_exe)
+        helper_path = os.path.join(tempfile.gettempdir(), f"feyora-update-{os.getpid()}.ps1")
+        helper = "\n".join((
+            "$ErrorActionPreference = 'Stop'",
+            f"$setup = {_ps_quote(installer_path)}",
+            f"$app = {_ps_quote(app_exe)}",
+            f"$appDir = {_ps_quote(app_dir)}",
+            f"$targetPid = {os.getpid()}",
+            "try { [Diagnostics.Process]::GetProcessById($targetPid).WaitForExit() } catch { }",
+            "$installerArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CLOSEAPPLICATIONS', ('/DIR=\"' + $appDir + '\"'))",
+            "$requiresElevation = $appDir.StartsWith($env:ProgramFiles, [StringComparison]::OrdinalIgnoreCase) -or ($env:ProgramFilesX86 -and $appDir.StartsWith($env:ProgramFilesX86, [StringComparison]::OrdinalIgnoreCase))",
+            "try {",
+            "  if ($requiresElevation) { $result = Start-Process -FilePath $setup -ArgumentList $installerArgs -Verb RunAs -Wait -PassThru }",
+            "  else { $result = Start-Process -FilePath $setup -ArgumentList $installerArgs -Wait -PassThru }",
+            "} catch { }",
+            "Start-Process -FilePath $app -WorkingDirectory $appDir",
+            "Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue",
+            "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue",
+        ))
+        with open(helper_path, "w", encoding="utf-8") as helper_file:
+            helper_file.write(helper)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        try:
+            subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", helper_path],
+                             close_fds=True, creationflags=flags)
+        except Exception:
+            os.unlink(helper_path)
+            os.unlink(installer_path)
+            raise
+        return {"ok": True, "version": release["version"]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.exception("Aggiornamento FEYORA non riuscito")
+        raise HTTPException(status_code=502, detail=f"Download o verifica dell'aggiornamento non riusciti: {exc}") from exc
 
 
 @app.get("/api/system/diagnostics")
@@ -3124,6 +3329,70 @@ def open_data_folder():
         return {"ok": False}
 
 
+@app.post("/api/system/update-components")
+def update_components():
+    """Checks and installs the latest stable portable Magpie release."""
+    try:
+        from magpie_provider import MagpieProvider
+        return MagpieProvider.install_or_update()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/system/install-gamebar-widget")
+def install_gamebar_widget():
+    """Launch the packaged Game Bar widget installer in a visible console."""
+    if sys.platform != "win32":
+        raise HTTPException(status_code=400, detail="L'estensione Game Bar è disponibile solo su Windows.")
+    if paths.FROZEN:
+        widget_dir = os.path.join(os.path.dirname(sys.executable), "components", "GameBarWidget")
+    else:
+        widget_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist", "FEYORA",
+                                  "components", "GameBarWidget")
+    installer = os.path.join(widget_dir, "Install.ps1")
+    package = next(iter(glob.glob(os.path.join(widget_dir, "Feyora.GameBarWidget_*_x64.msix"))), None)
+    certificate = next(iter(glob.glob(os.path.join(widget_dir, "Feyora.GameBarWidget_*_x64.cer"))), None)
+    required = (("Install.ps1", installer), ("pacchetto MSIX", package),
+                ("certificato di firma", certificate))
+    missing = [label for label, path in required if not path or not os.path.isfile(path)]
+    if missing:
+        raise HTTPException(status_code=404,
+                            detail="Pacchetto Game Bar non presente nella distribuzione: " + ", ".join(missing))
+    try:
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", installer],
+            cwd=widget_dir, close_fds=True,
+            creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+        )
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Impossibile avviare l'installazione: {exc}") from exc
+    return {"ok": True, "status": "installer_started"}
+
+
+@app.get("/api/system/gamebar-status")
+def gamebar_install_status():
+    """Reports whether this user's FEYORA Game Bar widget is installed."""
+    if sys.platform != "win32":
+        return {"widget_installed": False, "supported": False}
+    command = (
+        "$widget = @(Get-AppxPackage -Name 'Feyora.GameBarWidget' -ErrorAction SilentlyContinue).Count -gt 0; "
+        "[ordered]@{widget_installed=$widget} | ConvertTo-Json -Compress"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True, text=True, timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "Stato AppX non disponibile")
+        status = json.loads(result.stdout.strip())
+        return {"widget_installed": bool(status.get("widget_installed")), "supported": True}
+    except Exception as exc:
+        logging.info("Controllo stato pacchetti Game Bar non disponibile: %s", exc)
+        return {"widget_installed": False, "supported": True, "status_available": False}
+
+
 @app.post("/api/system/clear-cache")
 def clear_cache():
     data = load_data()
@@ -3146,6 +3415,11 @@ def reset_settings():
     data = load_data()
     old = data.get("settings") or {}
     fresh = json.loads(json.dumps(DEFAULT_DATA["settings"]))
+    if old.get("hud_enabled") and hud_controller:
+        try:
+            hud_controller.set_enabled(False)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
     for k in ("sgdb_key", "itad_key", "steam_web_api_key", "steam_id", "nick"):      # chiavi e nome profilo si conservano
         if old.get(k):
             fresh[k] = old[k]
@@ -3161,7 +3435,12 @@ def reset_settings():
 @app.post("/api/quit")
 def quit_app():
     def _shutdown():
-        time.sleep(0.4)
+        if hud_controller:
+            try:
+                hud_controller.set_enabled(False)
+            except Exception:
+                logging.exception("Impossibile arrestare FEYORA HUD prima della chiusura")
+        time.sleep(0.1)
         os._exit(0)
     import threading
     threading.Thread(target=_shutdown).start()

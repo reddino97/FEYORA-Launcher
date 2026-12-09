@@ -43,6 +43,7 @@ $cl = Join-Path $vcRoot 'bin\Hostx64\x64\cl.exe'
 $source = Join-Path $repo 'discord_social_bridge.cpp'
 $library = Join-Path $sdk 'lib\release\discord_partner_sdk.lib'
 $output = Join-Path $buildDir 'discord_bridge.dll'
-& $cl /nologo /std:c++20 /EHsc /LD ("/I" + (Join-Path $sdk 'include')) $source $library /link ("/OUT:" + $output)
+& $cl /nologo /std:c++20 /EHsc /O2 /LD ("/Fo" + (Join-Path $buildDir 'discord_social_bridge.obj')) ("/I" + (Join-Path $sdk 'include')) $source $library /link ("/OUT:" + $output) ("/IMPLIB:" + (Join-Path $buildDir 'discord_bridge.lib'))
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Set-Content -LiteralPath (Join-Path $buildDir 'discord_social_enabled.flag') -Value 'enabled' -Encoding ascii
 Write-Host "[Discord] Bridge compilato: $output"

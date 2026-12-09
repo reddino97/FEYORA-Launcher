@@ -19,6 +19,7 @@ let currentCat = 'all';
 let selectedIndex = 0;
 let modalOpen = null;          // null | 'cover' | 'details' | 'settings' | 'launch' | 'owned' | 'steam-setup' | 'emu-folder'
 let focusEl = null;            // Element with current controller focus
+let activeSelectId = null;      // Settings selector explicitly activated for editing
 let prevFocus = null;          // Focus restoration element upon modal close
 let toastTimer = null;
 let launchTimers = [];
@@ -179,6 +180,91 @@ function fmtLast(ts) {
 const sfx = (name) => { try { window.SFX && SFX[name] && SFX[name](); } catch (e) { /* audio off */ } };
 const rumble = (kind) => { try { GamepadManager && GamepadManager[kind] && GamepadManager[kind](); } catch (e) { /* no gamepad */ } };
 const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+const activeDownloads = new Map();
+function downloadPost(url, body, title) {
+  const operation = `${url}:${body?.platform || ''}`;
+  if (activeDownloads.has(operation)) return activeDownloads.get(operation).then(response => response.clone());
+  let tray = document.getElementById('download-tray');
+  if (!tray) {
+    tray = document.createElement('section');
+    tray.id = 'download-tray';
+    tray.setAttribute('aria-label', 'Download e installazioni');
+    document.body.appendChild(tray);
+  }
+  const card = document.createElement('article');
+  card.className = 'download-card';
+  card.innerHTML = '<div class="download-heading"><span class="material-symbols-outlined">download</span><strong></strong><button type="button" aria-label="Chiudi notifica" hidden>×</button></div><div class="download-phase" role="status" aria-live="polite"></div><div class="download-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="download-fill"></div></div><div class="download-detail"></div>';
+  card.querySelector('strong').textContent = title;
+  const phase = card.querySelector('.download-phase');
+  const track = card.querySelector('.download-track');
+  const fill = card.querySelector('.download-fill');
+  const detail = card.querySelector('.download-detail');
+  const close = card.querySelector('button');
+  track.setAttribute('aria-label', title);
+  close.onclick = () => card.remove();
+  tray.appendChild(card);
+  const phases = { preparing: 'Preparazione…', downloading: 'Download in corso', installing: 'Verifica / installazione…', complete: 'Operazione completata', error: 'Operazione non riuscita' };
+  const bytes = value => `${(value / 1048576).toFixed(1)} MB`;
+  function render(state) {
+    const label = phases[state.phase] || phases.preparing;
+    if (phase.textContent !== label) phase.textContent = label;
+    const known = state.phase === 'downloading' && state.total > 0;
+    const done = state.phase === 'complete';
+    const percent = done ? 100 : known ? Math.min(100, Math.floor(state.received * 100 / state.total)) : null;
+    card.classList.toggle('indeterminate', percent === null && state.phase !== 'error');
+    card.classList.toggle('failed', state.phase === 'error');
+    card.classList.toggle('complete', done);
+    if (percent !== null) {
+      track.setAttribute('aria-valuenow', String(percent));
+      fill.style.width = `${percent}%`;
+    } else {
+      track.removeAttribute('aria-valuenow');
+      fill.style.width = '';
+    }
+    detail.textContent = known ? `${percent}% · ${bytes(state.received)} / ${bytes(state.total)}`
+      : state.phase === 'downloading' ? `${bytes(state.received)} scaricati` : '';
+  }
+  render({ phase: 'preparing' });
+  const id = crypto.randomUUID();
+  let finished = false;
+  let timer;
+  const poll = async () => {
+    try {
+      const response = await fetch(`/api/downloads/${id}`, { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+      if (response.ok && !finished) {
+        const state = await response.json();
+        if (!finished) render(state);
+      }
+    } catch (_) { /* The actual operation request remains the source of success/failure. */ }
+    if (!finished) timer = setTimeout(poll, 500);
+  };
+  const pending = (async () => {
+    timer = setTimeout(poll, 250);
+    try {
+      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Feyora-Download': id }, body: JSON.stringify(body || {}) });
+      finished = true;
+      render({ phase: response.ok ? 'complete' : 'error' });
+      if (!response.ok) {
+        const error = await response.clone().json().catch(() => ({}));
+        detail.textContent = error.detail || 'Riprova dall’azione originale.';
+      } else setTimeout(() => card.remove(), 6000);
+      return response;
+    } catch (error) {
+      finished = true;
+      render({ phase: 'error' });
+      detail.textContent = 'Connessione interrotta. Verifica lo stato prima di riprovare.';
+      throw error;
+    } finally {
+      finished = true;
+      clearTimeout(timer);
+      close.hidden = false;
+      activeDownloads.delete(operation);
+    }
+  })();
+  activeDownloads.set(operation, pending);
+  return pending.then(response => response.clone());
+}
 
 function openOnScreenKeyboard() {
   try {
@@ -345,6 +431,8 @@ function setArt(el, g, url, position = null, preset = 'cover') {
 
 // ---------------------------------------------------------------- Filters & Carousel
 const srcName = (g) => (g.source === 'Custom' ? t('hero.app') : (g.source === 'Emulator' ? (EMU_SYSTEMS[g.platform]?.[0] || g.platform_label || 'Emulatore') : g.source));
+const isAppEntry = (g) => g.source === 'Custom' || g.source === 'Launcher';
+const gameLibraryCount = () => allGames.filter((g) => !isAppEntry(g)).length;
 const hasAddTile = () => currentCat === 'all' || currentCat === 'custom';
 const hasLibraryTile = () => currentCat === 'all';
 
@@ -369,7 +457,8 @@ function getFilteredGames() {
     if (g.source === 'Epic Games' && settings.platforms.epic === false) return false;
     if (currentCat === 'emu') return g.category === 'emu' || g.source === 'Emulator';
     if (currentCat === 'fav') return g.is_fav;
-    if (currentCat === 'custom') return g.source === 'Custom' || g.source === 'Launcher';
+    if (currentCat === 'custom') return isAppEntry(g);
+    if (currentCat === 'all' && isAppEntry(g)) return false;
     return true;
   }));
 }
@@ -483,8 +572,9 @@ function renderCarousel() {
   const isEmpty = games.length === 0 && !hasAddTile() && !hasLibraryTile();
   $('carousel-empty').classList.toggle('hidden', !isEmpty);
   $('sort-label').textContent = t('sort.' + (settings.sort || 'recent'));
-  $('header-games-count').textContent = `${allGames.length}`;
-  $('lib-count-pill').textContent = `${allGames.length} ${t('lib.games')}`.toUpperCase();
+  const gamesCount = gameLibraryCount();
+  $('header-games-count').textContent = `${gamesCount}`;
+  $('lib-count-pill').textContent = `${gamesCount} ${t('lib.games')}`.toUpperCase();
 
   const lastIdx = games.length - (hasAddTile() ? 0 : 1) + (hasLibraryTile() ? 1 : 0);
   if (selectedIndex > lastIdx) selectedIndex = Math.max(0, lastIdx);
@@ -682,8 +772,93 @@ async function rescanLibrary() {
 
 // ---------------------------------------------------------------- Modals
 const MODALS = {
-  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder', 'discord-social': 'm-discord-social'
+  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder', 'discord-social': 'm-discord-social', onboarding: 'first-run-onboarding'
 };
+
+const ONBOARDING_VERSION_KEY = 'feyora.first-run.version';
+const ONBOARDING_COPY = {
+  it: {
+    eyebrow: 'PRIMA CONFIGURAZIONE', title: 'La tua esperienza, pronta al meglio.',
+    intro: 'Installa il widget FEYORA per aprire i controlli rapidi mentre giochi, senza interrompere la partita.',
+    widgetTitle: 'FEYORA su Game Bar', widgetDesc: 'Apri il Control Center mentre giochi, senza interrompere la partita.',
+    install: 'Installa estensione Game Bar', installed: 'Estensione già installata', continue: 'Continua a FEYORA',
+    hint: 'Potrai installarla o riprovare in seguito dalle Impostazioni di FEYORA.',
+    ready: 'FEYORA è già pronta. Premi A per continuare.',
+    waiting: 'Si è aperta la procedura di installazione. Completa i passaggi nella nuova finestra; controllo lo stato…',
+    done: 'Installazione completata. FEYORA è pronta per Game Bar.',
+    statusError: 'Non riesco a controllare lo stato adesso. Puoi comunque avviare l’installazione.',
+    startError: 'Impossibile avviare l’installazione: '
+  },
+  en: {
+    eyebrow: 'FIRST-TIME SETUP', title: 'Your gaming setup, ready to go.',
+    intro: 'Install the FEYORA widget to open quick controls while you play without leaving your game.',
+    widgetTitle: 'FEYORA on Game Bar', widgetDesc: 'Open Control Center while you play, without leaving your game.',
+    install: 'Install Game Bar widget', installed: 'Widget already installed', continue: 'Continue to FEYORA',
+    hint: 'You can install or retry later from FEYORA Settings.',
+    ready: 'FEYORA is ready. Press A to continue.',
+    waiting: 'The installer is open. Complete its steps in the new window; checking status…',
+    done: 'Installation complete. FEYORA is ready for Game Bar.',
+    statusError: 'Unable to check status right now. You can still start the installer.',
+    startError: 'Unable to start the installer: '
+  }
+};
+
+function onboardingText(key) {
+  const lang = String(settings.lang || 'it').toLowerCase().startsWith('it') ? 'it' : 'en';
+  return ONBOARDING_COPY[lang][key];
+}
+
+function setOnboardingLanguage() {
+  const fields = {
+    'first-run-eyebrow': 'eyebrow', 'first-run-title': 'title', 'first-run-desc': 'intro',
+    'first-run-widget-title': 'widgetTitle', 'first-run-widget-desc': 'widgetDesc',
+    'first-run-continue-label': 'continue', 'first-run-hint': 'hint'
+  };
+  Object.entries(fields).forEach(([id, key]) => { if ($(id)) $(id).textContent = onboardingText(key); });
+  $('first-run-status').textContent = '';
+}
+
+async function refreshGamebarInstallStatus() {
+  try {
+    const response = await fetch('/api/system/gamebar-status');
+    if (!response.ok) throw new Error('status');
+    const status = await response.json();
+    const widgetCard = $('first-run-widget-check')?.closest('.first-run-feature');
+    widgetCard?.classList.toggle('installed', !!status.widget_installed);
+    const allInstalled = !!status.widget_installed;
+    const justInstalled = allInstalled && gamebarInstallStarted;
+    if (allInstalled) gamebarInstallStarted = false;
+    $('first-run-install').disabled = allInstalled || gamebarInstallStarted;
+    $('first-run-install-label').textContent = allInstalled ? onboardingText('installed') : onboardingText('install');
+    $('first-run-status').textContent = allInstalled ? onboardingText(justInstalled ? 'done' : 'ready') : gamebarInstallStarted ? onboardingText('waiting') : '';
+    $('first-run-status').classList.remove('error');
+    if (allInstalled && modalOpen === 'onboarding' && focusEl === $('first-run-install')) setFocus($('first-run-continue'));
+    if (allInstalled && gamebarStatusTimer) { clearInterval(gamebarStatusTimer); gamebarStatusTimer = null; }
+    return allInstalled;
+  } catch (error) {
+    $('first-run-status').textContent = onboardingText('statusError');
+    $('first-run-status').classList.add('error');
+    return false;
+  }
+}
+
+function finishBootSequence(minimumDelay) {
+  return new Promise((resolve) => {
+    Promise.resolve(minimumDelay).then(() => {
+      const screen = $('boot-screen');
+      screen?.classList.add('boot-exit');
+      setTimeout(() => {
+        if (screen) screen.hidden = true;
+        document.querySelectorAll('#carousel-rail .game-card').forEach((card, index) => {
+          card.style.setProperty('--train-index', Math.min(index, 12));
+          card.classList.add('train-arrive');
+          setTimeout(() => card.classList.remove('train-arrive'), 1600);
+        });
+        resolve();
+      }, 740);
+    });
+  });
+}
 
 function syncMusicScene() {
   if (!window.SFX) return;
@@ -720,6 +895,13 @@ function openModal(name) {
   syncMusicScene();
   syncBackgroundTasks();
   $(MODALS[name]).classList.add('on');
+  if (name === 'onboarding') {
+    $('first-run-onboarding').setAttribute('aria-hidden', 'false');
+    setOnboardingLanguage();
+    refreshGamebarInstallStatus();
+    if (gamebarStatusTimer) clearInterval(gamebarStatusTimer);
+    gamebarStatusTimer = setInterval(refreshGamebarInstallStatus, 3500);
+  }
   if (name === 'owned') $('owned-page').setAttribute('aria-hidden', 'false');
   const focusables = modalFocusables();
   setFocus(focusables[0] || null);
@@ -763,8 +945,14 @@ function closeModal(afterAnimation = false) {
     coverRequestToken++;
     coverArtworkData = null;
   }
+  if (modalOpen === 'onboarding') {
+    try { localStorage.setItem(ONBOARDING_VERSION_KEY, String(sysInfo?.version || 'unknown')); } catch (error) { /* storage can be disabled */ }
+    if (gamebarStatusTimer) { clearInterval(gamebarStatusTimer); gamebarStatusTimer = null; }
+    gamebarInstallStarted = false;
+  }
   $(MODALS[modalOpen]).classList.remove('on', 'closing');
   if (modalOpen === 'owned') $('owned-page').setAttribute('aria-hidden', 'true');
+  if (modalOpen === 'onboarding') $('first-run-onboarding').setAttribute('aria-hidden', 'true');
   if (modalOpen === 'launch') {
     launchTimers.forEach(clearTimeout);
     launchTimers = [];
@@ -812,9 +1000,10 @@ function closeLaunchAfterFocusLoss() {
 
 function modalFocusables() {
   if (!modalOpen) return [];
+  if (modalOpen === 'onboarding') return [$('first-run-install'), $('first-run-continue')].filter((e) => e && !e.disabled && e.offsetParent !== null);
   if (modalOpen === 'emu-folder') return [$('emu-folder-up'), ...Array.from(document.querySelectorAll('#emu-folder-list .emu-folder-entry')), $('emu-folder-use'), $('emu-folder-cancel')].filter((e) => e && !e.disabled && e.offsetParent !== null);
   if (modalOpen === 'steam-setup') return [$('steam-setup-key'), $('steam-setup-submit'), $('steam-setup-close')].filter((e) => e && e.offsetParent !== null);
-  if (modalOpen === 'discord-social') return [$('discord-social-connect'), $('discord-social-refresh'), $('discord-social-open-app'), $('discord-social-close')].filter((e) => e && !e.disabled && e.offsetParent !== null);
+  if (modalOpen === 'discord-social') return [$('discord-social-connect'), $('discord-social-refresh'), $('discord-social-open-app'), $('discord-social-close'), ...document.querySelectorAll('#discord-social-friends .discord-friend')].filter((e) => e && !e.disabled && e.offsetParent !== null);
   if (modalOpen === 'owned') return [$('owned-connect-accounts'), $('owned-close'), ...Array.from(document.querySelectorAll('#owned-grid .owned-game'))].filter((e) => e && e.offsetParent !== null);
   if (modalOpen === 'settings') {
     const cats = Array.from($('set-cats').children);
@@ -1233,6 +1422,8 @@ function moveSpatialFocus(elements, dir) {
 
 function setFocus(el, scroll = true) {
   if (!el || !el.isConnected || el.disabled || el.offsetParent === null || getComputedStyle(el).visibility === 'hidden') return;
+  const nextRow = el.closest ? el.closest('[data-row]') : null;
+  if (activeSelectId && nextRow?.dataset.row !== activeSelectId) clearActiveSelect();
   document.querySelectorAll('.focused').forEach((e) => e.classList.remove('focused'));
   focusEl = el;
   el.classList.add('focused');
@@ -1442,6 +1633,26 @@ function navigateModal(dir) {
   const list = modalFocusables();
   if (!list.length) return;
   const idx = list.indexOf(focusEl);
+
+  if (modalOpen === 'discord-social') {
+    const friends = list.filter(el => el.classList.contains('discord-friend'));
+    const controls = list.filter(el => !el.classList.contains('discord-friend'));
+    const friendIndex = friends.indexOf(focusEl);
+    let next = null;
+    if (idx < 0) next = controls[0];
+    else if (friendIndex >= 0) {
+      if (dir === 'up') next = friends[friendIndex - 1] || controls[0];
+      if (dir === 'down') next = friends[friendIndex + 1];
+    } else {
+      const controlIndex = controls.indexOf(focusEl);
+      if (dir === 'down') next = friends[0];
+      if (dir === 'up') next = $('discord-social-close');
+      if (dir === 'left') next = controls[controlIndex - 1];
+      if (dir === 'right') next = controls[controlIndex + 1];
+    }
+    if (next && next !== focusEl) { setFocus(next); sfx('playMove'); }
+    return;
+  }
 
   if (modalOpen === 'settings') {
     navigateSettings(dir);
@@ -1837,11 +2048,21 @@ function renderDiscordFriends(data) {
   const connect = $('discord-social-connect');
   const refresh = $('discord-social-refresh');
   if (!list || !status) return;
+  const previousFriendIndex = Array.from(list.children).indexOf(focusEl);
+  const previousScroll = list.scrollTop;
+  const repairFocus = () => {
+    list.scrollTop = previousScroll;
+    if (modalOpen !== 'discord-social') return;
+    if (previousFriendIndex >= 0) {
+      setFocus(list.querySelectorAll('.discord-friend')[previousFriendIndex] || modalFocusables()[0], false);
+    } else if (!modalFocusables().includes(focusEl)) setFocus(modalFocusables()[0], false);
+  };
   connect.disabled = !data.available || data.connected || data.status === 'authorizing';
   refresh.disabled = !data.available || !data.connected;
   if (!data.available) {
     status.textContent = data.error || 'Integrazione Discord Social non inclusa in questa build.';
     list.innerHTML = '<div class="p-5 rounded-2xl bg-surface-container-high/50 text-on-surface-variant">Puoi comunque aprire Discord dall’apposito pulsante.</div>';
+    repairFocus();
     return;
   }
   if (data.connected) {
@@ -1858,8 +2079,9 @@ function renderDiscordFriends(data) {
     const avatar = String(friend.avatar || '');
     const safeAvatar = /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//i.test(avatar) ? avatar : '';
     const label = String(friend.status || 'Online').replace(/([A-Z])/g, ' $1').trim();
-    return `<article class="flex items-center gap-3 p-3 rounded-2xl bg-surface-container-high/50"><img class="w-11 h-11 rounded-full bg-surface-container-highest object-cover" alt="" src="${esc(safeAvatar)}"><div class="min-w-0 flex-1"><div class="font-label-lg font-bold text-on-surface truncate">${esc(friend.name || 'Utente Discord')}</div><div class="font-body-sm text-on-surface-variant">${esc(label)}</div></div><span class="w-2.5 h-2.5 rounded-full bg-green-400" aria-label="Online"></span></article>`;
+    return `<article tabindex="0" class="discord-friend"><div class="discord-avatar">${safeAvatar ? `<img loading="lazy" alt="" src="${esc(safeAvatar)}">` : esc(String(friend.name || 'D').slice(0, 1))}</div><div class="discord-friend-info"><div class="discord-friend-name">${esc(friend.name || 'Utente Discord')}</div><div>${esc(label)}</div></div></article>`;
   }).join('') : `<div class="p-5 rounded-2xl bg-surface-container-high/50 text-on-surface-variant">${data.connected ? 'Nessun amico Discord online al momento.' : 'La lista apparirà dopo il collegamento.'}</div>`;
+  repairFocus();
 }
 
 async function refreshDiscordSocial() {
@@ -1900,6 +2122,8 @@ const GLYPHS = { xbox: { A: 'A', B: 'B', X: 'X', Y: 'Y' }, ps: { A: '✕', B: '�
 let setCatId = 'general';
 let resetArmed = null;
 let sysInfo = null;
+let gamebarStatusTimer = null;
+let gamebarInstallStarted = false;
 let autostartState = { supported: false, enabled: false, checked: false };
 
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -1992,6 +2216,7 @@ function initSettingsAndLanguage() {
 }
 
 async function setSetting(path, value) {
+  const previous = getPath(settings, path);
   setPath(settings, path, value);
   applySettings();
   if (path === 'platforms.steam' || path === 'platforms.epic' || path === 'sort') { selectedIndex = 0; renderCarousel(); }
@@ -1999,7 +2224,18 @@ async function setSetting(path, value) {
     if (value === false && currentCat === 'emu') setCategory('all');
     else renderCategories();
   }
-  try { const body = {}; setPath(body, path, value); await post('/api/settings', body); } catch (e) { /* offline */ }
+  try {
+    const body = {}; setPath(body, path, value);
+    const response = await post('/api/settings', body);
+    if (!response.ok) throw new Error('settings update failed');
+  } catch (e) {
+    if (path === 'hud_enabled' || path.startsWith('hud_')) {
+      const fallback = path === 'hud_enabled' ? false : path === 'hud_mode' ? 'native' : path === 'hud_keyboard_shortcut' ? 'ctrl_alt_f10' : 'lb_rb_view_menu';
+      setPath(settings, path, previous ?? fallback);
+      applySettings();
+      showToast('Impossibile applicare la modifica al Control Center.', 'error');
+    }
+  }
 }
 
 function countryName(code) {
@@ -2015,6 +2251,12 @@ function setCats() {
       { type: 'text', id: 'nick', label: 'set.nick', desc: 'set.nick_d', ph: 'set.nick_ph', get: () => settings.nick || '', set: (v) => setSetting('nick', v.trim() || 'Giocatore 1') },
       { type: 'autostart', id: 'autostart', label: 'set.autostart', desc: 'set.autostart_d' },
       tg('start_fullscreen', 'set.fullscreen', 'set.fullscreen_d'),
+    ] },
+    { id: 'hud', label: 'HUD', icon: 'widgets', rows: [
+      tg('hud_enabled', 'FEYORA HUD nativo', "Attiva il pannello nativo durante il gioco. L'estensione Game Bar resta separata e disponibile.", false),
+      sel('hud_mode', 'Modalita HUD', 'Scegli il comportamento dell\'HUD nativo. L\'estensione FEYORA per Game Bar resta indipendente.', () => [['native', 'Overlay nativo'], ['xbox', 'Modalita Xbox']], 'native'),
+      sel('hud_keyboard_shortcut', 'Scorciatoia HUD', null, () => [['ctrl_alt_f10', 'Ctrl + Alt + F10'], ['ctrl_alt_f9', 'Ctrl + Alt + F9'], ['ctrl_alt_f8', 'Ctrl + Alt + F8']], 'ctrl_alt_f10'),
+      sel('hud_controller_combo', 'Tasto controller HUD', 'Start + Select apre il pannello HUD nativo anche in Xbox/FSE. Sono disponibili combinazioni alternative.', () => [['start_select', 'Start + Select'], ['lb_rb_view_menu', 'LB + RB + View + Menu'], ['lb_rb_l3_r3', 'LB + RB + L3 + R3']], 'start_select'),
     ] },
     { id: 'look', label: 'set.cat.look', icon: 'palette', rows: [
       sel('theme', 'set.theme', 'set.theme_d', () => THEMES.map(([id]) => [id, t('theme.' + id)]), 'nexus'),
@@ -2059,6 +2301,22 @@ function setCats() {
       { type: 'info', id: 'ver', label: 'set.version', value: () => (sysInfo ? sysInfo.version : '…') },
       { type: 'info', id: 'dir', label: 'set.data_dir', value: () => (sysInfo ? sysInfo.data_dir : '…') },
       { type: 'info', id: 'gn', label: 'set.games_n', value: () => String(allGames.length) },
+      { type: 'button', id: 'update_components', label: 'Aggiorna Magpie', desc: 'Controlla e installa gli aggiornamenti di Magpie nella cartella componenti di FEYORA.', icon: 'system_update_alt', run: async () => {
+        try {
+          const response = await downloadPost('/api/system/update-components', {}, 'Magpie');
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.detail || 'Aggiornamento componenti non riuscito.');
+          showToast(data.installed_now ? `Magpie ${data.version} installato.` : data.updated ? `Magpie aggiornato alla versione ${data.version}.` : `Magpie ${data.version} è già aggiornato.`, 'system_update_alt');
+        } catch (error) { showToast(error.message || 'Aggiornamento componenti non riuscito.', 'error'); }
+      } },
+      { type: 'button', id: 'install_gamebar_widget', label: 'Installa estensione Game Bar', desc: 'Installa il widget FEYORA Control Center per Xbox Game Bar.', icon: 'widgets', run: async () => {
+        try {
+          const response = await post('/api/system/install-gamebar-widget', {});
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.detail || 'Installazione Game Bar non riuscita.');
+          showToast('Installazione avviata. Completa la procedura nella finestra aperta.', 'widgets');
+        } catch (error) { showToast(error.message || 'Installazione Game Bar non riuscita.', 'error'); }
+      } },
       { type: 'button', id: 'diag', label: 'set.diag', desc: 'set.diag_d', icon: 'monitor_heart', out: true, run: () => showMemoryDiagnostics() },
       { type: 'button', id: 'opendata', label: 'set.open_data', desc: 'set.open_data_d', icon: 'folder_open', run: () => post('/api/system/open-data-folder', {}).catch(() => {}) },
       { type: 'button', id: 'reset', label: 'set.reset', desc: 'set.reset_d', icon: 'restart_alt', confirm: true,
@@ -2072,9 +2330,8 @@ function setCats() {
           } catch (e) { showToast(t('set.net_err'), 'error'); }
         } },
       { type: 'button', id: 'quit', label: 'set.quit', icon: 'power_settings_new', run: () => quitApp() },
-    ] },
-    { id: 'thanks', label: 'set.cat.thanks', icon: 'volunteer_activism', rows: [
       { type: 'credit', id: 'playnite', label: 'Playnite', desc: 'set.thanks.playnite_desc', value: 'playnite.link' },
+      { type: 'credit', id: 'magpie', label: 'Magpie', desc: 'set.thanks.magpie_desc', value: 'github.com/Blinue/Magpie' },
     ] },
   ];
 }
@@ -2141,6 +2398,10 @@ function buildSetRow(def) {
   const row = document.createElement('div');
   row.className = 'srow' + (def.type === 'keyrow' ? ' srow-col' : '');
   row.dataset.row = def.id;
+  row.addEventListener('click', (event) => {
+    if (def.type === 'select' && activeSelectId === def.id) return;
+    clearActiveSelect();
+  }, true);
   const lbl = def.label.startsWith('set.') ? t(def.label) : def.label;
   const desc = def.desc ? (def.desc.startsWith('set.') ? t(def.desc) : def.desc) : '';
   const left = `<div class="min-w-0"><div class="font-headline-sm text-headline-sm text-on-surface font-semibold">${esc(lbl)}</div>${desc ? `<div class="font-body-sm text-body-sm text-on-surface-variant mt-0.5">${esc(desc)}</div>` : ''}</div>`;
@@ -2167,9 +2428,23 @@ function buildSetRow(def) {
   } else if (def.type === 'select') {
     const opts = def.opts();
     const cur = opts.find(([v]) => String(v) === String(def.get())) || opts[0];
-    row.innerHTML = left + `<span class="sel-ctl"><span class="material-symbols-outlined">chevron_left</span><span class="sel-val">${esc(cur[1])}</span><span class="material-symbols-outlined">chevron_right</span></span>`;
+    const active = activeSelectId === def.id;
+    row.classList.toggle('select-active', active);
+    row.setAttribute('aria-label', `${lbl}: ${cur[1]}`);
+    row.setAttribute('aria-pressed', String(active));
+    row.innerHTML = left + `<span class="sel-ctl" aria-label="${esc(lbl)}"><button type="button" class="sel-step" data-step="-1" aria-label="Valore precedente" title="Valore precedente"><span class="material-symbols-outlined" aria-hidden="true">chevron_left</span></button><span class="sel-val">${esc(cur[1])}</span><button type="button" class="sel-step" data-step="1" aria-label="Valore successivo" title="Valore successivo"><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></button></span>`;
     prim(row);
-    row.onclick = () => cycleSelect(def, 1);
+    row.onclick = () => {
+      if (activeSelectId === def.id) return;
+      activateSelect(def, row);
+    };
+    row.querySelectorAll('.sel-step').forEach((button) => {
+      button.onclick = (event) => {
+        event.stopPropagation();
+        if (activeSelectId !== def.id) { activateSelect(def, row); return; }
+        cycleSelect(def, Number(button.dataset.step));
+      };
+    });
   } else if (def.type === 'button') {
     row.innerHTML = left + `<span class="material-symbols-outlined text-primary text-[26px]">${def.icon || 'chevron_right'}</span>`;
     prim(row);
@@ -2231,7 +2506,25 @@ function cycleSelect(def, delta) {
   Promise.resolve(def.set(next)).then(() => renderSettingsKeepFocus());
 }
 
+function clearActiveSelect() {
+  activeSelectId = null;
+  document.querySelectorAll('#set-rows .select-active').forEach((row) => {
+    row.classList.remove('select-active');
+    row.setAttribute('aria-pressed', 'false');
+  });
+}
+
+function activateSelect(def, row) {
+  clearActiveSelect();
+  activeSelectId = def.id;
+  row.classList.add('select-active');
+  row.setAttribute('aria-pressed', 'true');
+  setFocus(row);
+  sfx('playMove');
+}
+
 function switchSetCat(idOrDelta, focusSidebar) {
+  clearActiveSelect();
   const cats = setCats();
   let i = cats.findIndex((c) => c.id === setCatId);
   i = typeof idOrDelta === 'number' ? (i + idOrDelta + cats.length) % cats.length : cats.findIndex((c) => c.id === idOrDelta);
@@ -2272,7 +2565,11 @@ function navigateSettings(dir) {
     if (i < prims.length - 1) { setFocus(prims[i + 1]); sfx('playMove'); }
   } else if (dir === 'left' || dir === 'right') {
     const def = rowDef(focusEl);
-    if (def && def.type === 'select') { cycleSelect(def, dir === 'left' ? -1 : 1); return; }
+    if (def && def.type === 'select') {
+      if (activeSelectId !== def.id) activateSelect(def, focusEl.closest('[data-row]'));
+      else cycleSelect(def, dir === 'left' ? -1 : 1);
+      return;
+    }
     if (def && def.type === 'keyrow') {
       const btn = focusEl.closest('[data-row]').querySelector('[data-sec]');
       if (dir === 'right' && !isSec) { setFocus(btn); sfx('playMove'); return; }
@@ -2996,7 +3293,7 @@ async function selectRetroArchCore(core) {
 async function installEmulator(platform = emuState.platform) {
   emuState.platform = platform;
   try {
-    const response = await post('/api/emu/install', { platform });
+    const response = await downloadPost('/api/emu/install', { platform }, EMU_SYSTEMS[platform][2]);
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || 'Installazione non riuscita.');
     await refreshEmuStatus();
@@ -3014,7 +3311,7 @@ async function updateEmulator(platform) {
   if (button) { button.disabled = true; button.textContent = 'Aggiornamento…'; }
   emuState.platform = platform;
   try {
-    const response = await post('/api/emu/update', { platform });
+    const response = await downloadPost('/api/emu/update', { platform }, EMU_SYSTEMS[platform][2]);
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || 'Aggiornamento non riuscito.');
     await refreshEmuStatus();
@@ -3608,6 +3905,27 @@ function bind() {
   let storeTimer = null;
   $('store-q').addEventListener('input', () => { clearTimeout(storeTimer); storeTimer = setTimeout(() => loadStore(), 700); });
   $('empty-rescan-btn').onclick = rescanLibrary;
+  $('first-run-continue').onclick = () => closeModal();
+  $('first-run-install').onclick = async () => {
+    const button = $('first-run-install');
+    button.disabled = true;
+    try {
+      const response = await post('/api/system/install-gamebar-widget', {});
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.detail || onboardingText('startError'));
+      gamebarInstallStarted = true;
+      $('first-run-status').textContent = onboardingText('waiting');
+      $('first-run-status').classList.remove('error');
+      if (gamebarStatusTimer) clearInterval(gamebarStatusTimer);
+      gamebarStatusTimer = setInterval(refreshGamebarInstallStatus, 2500);
+      setTimeout(() => { if (modalOpen === 'onboarding') refreshGamebarInstallStatus(); }, 1200);
+    } catch (error) {
+      gamebarInstallStarted = false;
+      $('first-run-status').textContent = onboardingText('startError') + (error.message || '');
+      $('first-run-status').classList.add('error');
+      button.disabled = false;
+    }
+  };
 
   // Spotify controls
   $('sp-prev').onclick = () => mediaCmd('prev');
@@ -3659,6 +3977,7 @@ function bind() {
 }
 
 async function init() {
+  const bootMinimum = new Promise((resolve) => setTimeout(resolve, 2450));
   bind();
   markActivity();
 
@@ -3681,6 +4000,8 @@ async function init() {
     $('user-level').textContent = `${Math.round(totalHours)}H`;
   } catch (e) { /* noop */ }
 
+  await fetchSysInfo();
+
   renderCarousel();
   focusCard();
   // Imposta esplicitamente la scena iniziale: senza questo passaggio il
@@ -3696,6 +4017,32 @@ async function init() {
   window.addEventListener('offline', updateNet);
 
   syncBackgroundTasks();
+  checkForFeyoraUpdate();
+  await finishBootSequence(bootMinimum);
+  const currentVersion = String(sysInfo?.version || 'unknown');
+  let onboardingVersion = null;
+  try { onboardingVersion = localStorage.getItem(ONBOARDING_VERSION_KEY); } catch (error) { /* storage can be disabled */ }
+  if (onboardingVersion !== currentVersion) setTimeout(() => openModal('onboarding'), 350);
+}
+
+async function checkForFeyoraUpdate() {
+  let updateWasAccepted = false;
+  try {
+    const result = await (await fetch('/api/system/update-check')).json();
+    if (!result.available) return;
+    const notes = result.notes ? `\n\nNovità:\n${result.notes}` : '';
+    if (!window.confirm(`È disponibile FEYORA ${result.version}. Vuoi scaricare e installare l'aggiornamento?${notes}`)) return;
+    updateWasAccepted = true;
+    const response = await downloadPost('/api/system/update-start', {}, 'Aggiornamento FEYORA');
+    const started = await response.json();
+    if (!response.ok || !started.ok) throw new Error(started.detail || 'Aggiornamento non riuscito.');
+    window.alert(`Installer FEYORA ${started.version} verificato. Il launcher si chiuderà e verrà riaperto al termine.`);
+    fetch('/api/quit', { method: 'POST' }).catch(() => {});
+  } catch (error) {
+    console.error('Controllo aggiornamenti FEYORA:', error);
+    // Errori di rete del controllo silenzioso non interrompono l'avvio.
+    if (updateWasAccepted) window.alert(error.message || 'Aggiornamento FEYORA non riuscito.');
+  }
 }
 
 window.addEventListener('DOMContentLoaded', init);

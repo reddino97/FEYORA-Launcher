@@ -1,0 +1,21 @@
+#download-tray { position: fixed; right: 24px; bottom: 24px; z-index: 10000; width: min(390px, calc(100vw - 32px)); max-height: 55vh; overflow-y: auto; display: grid; gap: 10px; pointer-events: none; }
+.download-card { padding: 18px; border: 1px solid #35d0c255; border-radius: 18px; background: #10191ff5; color: #e9f4f4; box-shadow: 0 8px 28px #0006; pointer-events: auto; animation: download-appear .2s ease-out; }
+.download-heading { display: flex; align-items: center; gap: 10px; }
+.download-heading > span { color: #35d0c2; }
+.download-heading strong { flex: 1; font-size: 15px; }
+.download-heading button { background: transparent; color: inherit; border: 0; font-size: 24px; min-width: 32px; cursor: pointer; }
+.download-heading button[hidden] { display: none; }
+.download-heading button:focus-visible { outline: 2px solid #35d0c2; border-radius: 6px; }
+.download-phase { margin: 10px 0 8px; font-size: 13px; }
+.download-detail { margin-top: 7px; color: #adc1c9; font-size: 12px; overflow-wrap: anywhere; }
+.download-track { height: 7px; border-radius: 8px; background: #ffffff16; overflow: hidden; }
+.download-fill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #199d95, #61ead6); transition: width .35s ease; }
+.indeterminate .download-fill { width: 38%; animation: download-loading 1.4s ease-in-out infinite; }
+.download-card.failed { border-color: #ef8585; }
+.failed .download-fill { background: #ef8585; }
+.complete .download-heading > span { color: #61ead6; }
+@keyframes download-loading { from { transform: translateX(-110%); } to { transform: translateX(370%); } }
+@keyframes download-appear { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .download-card, .indeterminate .download-fill { animation: none; } .download-fill { transition: none; } .indeterminate .download-fill { width: 100%; opacity: .5; } }
+html.reduce-motion .download-card, html.reduce-motion .indeterminate .download-fill { animation: none !important; }
+html.reduce-motion .indeterminate .download-fill { width: 100%; opacity: .5; }

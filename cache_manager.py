@@ -79,7 +79,7 @@ class CacheManager:
         self._lock = threading.RLock()
         self._db_lock = threading.RLock()
         self._inflight: dict[tuple[str, str], _Pending] = {}
-        self._verified_files: set[tuple[str, int, int]] = set()
+        self._verified_files: OrderedDict[tuple[str, int, int], None] = OrderedDict()
         self._db_path = self.root / "index.sqlite3"
         self._stats = {"l1_hits": 0, "l2_hits": 0, "misses": 0, "evictions": 0,
                        "disk_reads": 0, "disk_writes": 0, "load_ms": 0.0,
@@ -315,7 +315,7 @@ class CacheManager:
                 return None
             if checksum and not verified:
                 with self._lock:
-                    self._verified_files.add(verification)
+                    self._remember_verified(verification)
             db.execute("UPDATE entries SET accessed=? WHERE category=? AND key_hash=?", (now, category, key_hash))
         with self._lock:
             self._stats["disk_reads"] += 1
@@ -357,7 +357,7 @@ class CacheManager:
                 stat = path.stat()
                 with self._lock:
                     self._stats["disk_writes"] += 1
-                    self._verified_files.add((str(path), stat.st_size, stat.st_mtime_ns))
+                    self._remember_verified((str(path), stat.st_size, stat.st_mtime_ns))
             finally:
                 if temp_name and os.path.exists(temp_name):
                     os.unlink(temp_name)
@@ -403,6 +403,14 @@ class CacheManager:
             with self._lock:
                 self._inflight.pop(inflight_key, None)
                 pending.event.set()
+
+    def _remember_verified(self, key: tuple[str, int, int]) -> None:
+        # Bound bookkeeping too; evicted checksums are safely rechecked on next read.
+        with self._lock:
+            self._verified_files[key] = None
+            self._verified_files.move_to_end(key)
+            while len(self._verified_files) > 4096:
+                self._verified_files.popitem(last=False)
 
     def _remove_if_unreferenced(self, relative_path: str, db: sqlite3.Connection) -> None:
         if not db.execute("SELECT 1 FROM entries WHERE relative_path=? LIMIT 1", (relative_path,)).fetchone():

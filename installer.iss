@@ -3,7 +3,7 @@
 ; Facoltativo: metti MicrosoftEdgeWebview2Setup.exe in redist\ per installare WebView2 se manca.
 
 #define AppName "FEYORA Launcher"
-#define AppVersion "3.0.1"
+#define AppVersion "3.0.4"
 #define AppExe "FEYORA.exe"
 
 [Setup]
@@ -42,6 +42,8 @@ Source: "redist\MicrosoftEdgeWebview2Setup.exe"; DestDir: "{tmp}"; Flags: delete
 ; prima di copiare il nuovo contenuto PyInstaller.
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
+; Versioned MSIX files must not accumulate: the widget setup expects one package.
+Type: filesandordirs; Name: "{app}\components\GameBarWidget"
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -49,6 +51,9 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "FEYORA"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Classes\feyora-hud"; ValueType: string; ValueName: ""; ValueData: "URL:FEYORA HUD Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\feyora-hud"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\feyora-hud\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
 
 [Run]
 Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installazione di Microsoft WebView2..."; Flags: waituntilterminated skipifdoesntexist; Check: NeedsWebView2

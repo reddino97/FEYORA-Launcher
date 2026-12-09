@@ -1,0 +1,3 @@
+<Page x:Class="Feyora.GameBarWidget.MainPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid Background="#10151D"><TextBlock Text="FEYORA Game Bar Widget&#10;Aggiungi FEYORA Control Center dai widget di Xbox Game Bar.&#10;Avvia il launcher FEYORA: l?HUD nativo pu? restare spento." Foreground="#E9F4F4" FontSize="20" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" /></Grid>
+</Page>

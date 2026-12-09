@@ -67,6 +67,7 @@ extern "C" __declspec(dllexport) int FeyoraDiscordStart(uint64_t application_id)
 
     try {
         g_client = std::make_shared<discordpp::Client>();
+        g_client->SetApplicationId(application_id);
         g_error.clear();
         g_status = "starting";
         g_authorization_started = false;
@@ -87,7 +88,7 @@ extern "C" __declspec(dllexport) int FeyoraDiscordStart(uint64_t application_id)
                     std::lock_guard<std::recursive_mutex> callback_lock(g_mutex);
                     if (g_client) discordpp::RunCallbacks();
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
             }
         });
         return 1;

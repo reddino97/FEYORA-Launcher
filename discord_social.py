@@ -38,8 +38,9 @@ def _bridge_path() -> Path:
 
 
 def _enabled() -> bool:
-    if os.environ.get("FEYORA_DISCORD_SOCIAL_ENABLED") == "1":
-        return True
+    setting = os.environ.get("FEYORA_DISCORD_SOCIAL_ENABLED")
+    if setting in ("0", "1"):
+        return setting == "1"
     if paths.FROZEN:
         return (Path(sys.executable).resolve().parent / "discord_social_enabled.flag").is_file()
     return (Path(paths.RES_DIR) / "build" / "discord_social_enabled.flag").is_file()
@@ -55,8 +56,9 @@ def _load() -> ctypes.CDLL | None:
             return None
         root = _sdk_root()
         bridge_path = _bridge_path()
-        sdk_runtime = root / "bin" / "release" / "discord_partner_sdk.dll"
-        if not root.is_dir():
+        sdk_runtime = (bridge_path.parent / "discord_partner_sdk.dll" if paths.FROZEN else
+                       root / "bin" / "release" / "discord_partner_sdk.dll")
+        if not paths.FROZEN and not root.is_dir():
             _LOAD_ERROR = "Discord Social SDK non installato"
             return None
         if not bridge_path.is_file():
@@ -83,6 +85,9 @@ def _load() -> ctypes.CDLL | None:
             _LOAD_ERROR = ""
             return _BRIDGE
         except (OSError, AttributeError) as exc:
+            if _SDK_DLL_DIRECTORY is not None:
+                _SDK_DLL_DIRECTORY.close()
+                _SDK_DLL_DIRECTORY = None
             _LOAD_ERROR = f"Impossibile caricare l'integrazione Discord: {exc}"
             return None
 
@@ -92,12 +97,17 @@ def available() -> bool:
 
 
 def _read_json(function: Any) -> Any:
-    buffer = ctypes.create_string_buffer(2 * 1024 * 1024)
-    needed = function(buffer, len(buffer))
-    if needed > len(buffer):
-        buffer = ctypes.create_string_buffer(needed)
-        function(buffer, len(buffer))
-    return json.loads(buffer.value.decode("utf-8"))
+    # State is a few hundred bytes; grow only for a large friend list.
+    capacity = 8192
+    for _ in range(4):
+        buffer = ctypes.create_string_buffer(capacity)
+        needed = function(buffer, len(buffer))
+        if 0 < needed <= capacity:
+            return json.loads(buffer.value.decode("utf-8"))
+        if needed <= 0 or needed > 2 * 1024 * 1024:
+            raise ValueError("Risposta Discord oltre i limiti previsti")
+        capacity = min(2 * 1024 * 1024, max(needed, capacity * 2))
+    raise ValueError("La risposta Discord cambia troppo rapidamente; riprova")
 
 
 def start() -> dict[str, Any]:
@@ -119,7 +129,7 @@ def authorize() -> dict[str, Any]:
     with _LOCK:
         state = start()
         bridge = _BRIDGE
-        if bridge is None:
+        if bridge is None or not _STARTED or state.get("connected"):
             return state
         if not state.get("connected") and not bridge.FeyoraDiscordAuthorize(APPLICATION_ID):
             return {**state, "error": state.get("error") or "Autenticazione già avviata o non disponibile"}
@@ -143,7 +153,9 @@ def friends() -> dict[str, Any]:
         if bridge is None:
             return {"available": False, "connected": False, "friends": [], "error": _LOAD_ERROR}
         if not _STARTED:
-            state = start()
+            # Reading an unopened widget must not start a permanent SDK callback loop.
+            return {"available": True, "connected": False, "status": "disconnected",
+                    "friends": [], "error": ""}
         else:
             state = {"available": True, **_read_json(bridge.FeyoraDiscordGetState)}
         values = _read_json(bridge.FeyoraDiscordGetFriends) if state.get("connected") else []

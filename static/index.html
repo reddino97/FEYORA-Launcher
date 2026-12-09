@@ -9,9 +9,18 @@
 <link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/launcher-fixes.css">
+<link rel="stylesheet" href="/static/download-progress.css">
+<link rel="stylesheet" href="/static/first-run.css">
 </head>
 <body class="font-body-md text-body-md text-on-surface select-none antialiased min-h-screen flex flex-col justify-between overflow-x-hidden">
 <div id="app" class="relative min-h-screen flex flex-col justify-between overflow-hidden">
+
+  <div id="boot-screen" class="boot-screen" aria-hidden="true">
+    <div class="boot-glow boot-glow-a"></div><div class="boot-glow boot-glow-b"></div>
+    <div class="boot-brand"><img src="/static/icon.png" alt=""><span>FEYORA</span></div>
+    <p class="boot-tagline">Gaming. Should be easy</p>
+    <div class="boot-loader" aria-label="Caricamento"><i></i><i></i><i></i></div>
+  </div>
 
   <!-- Sfondo condiviso da header e contenuto, fuori dai pannelli che lo ritaglierebbero. -->
   <div class="fixed inset-0 pointer-events-none -z-20 overflow-hidden" id="backdrop-container">
@@ -607,13 +616,13 @@
         </div>
         <button id="discord-social-close" type="button" class="sf w-10 h-10 rounded-full bg-surface-container-high text-on-surface-variant" aria-label="Chiudi Discord Social"><span class="material-symbols-outlined">close</span></button>
       </header>
-      <div class="flex flex-wrap gap-3 py-4">
+      <div class="discord-actions flex flex-wrap gap-3 py-4">
         <button id="discord-social-connect" type="button" class="sf px-5 py-3 rounded-full bg-primary text-on-primary font-label-md font-bold">Collega Discord</button>
         <button id="discord-social-refresh" type="button" class="sf px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold">Aggiorna amici</button>
         <button id="discord-social-open-app" type="button" class="sf px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold">Apri Discord</button>
       </div>
       <div id="discord-social-friends" class="flex flex-col gap-2 min-h-24 max-h-[50vh] overflow-y-auto" aria-live="polite"></div>
-      <p class="font-body-sm text-on-surface-variant mt-4">Mostra amici e presenza Discord. Le chiamate e l’accesso diretto ai canali vocali dei server non sono disponibili tramite questa integrazione.</p>
+      <p class="discord-help">D-Pad / stick: naviga · A: seleziona · B: chiudi<br>Mostra amici e presenza Discord. Chiamate e canali vocali dei server non sono disponibili tramite questa integrazione.</p>
     </section>
   </div>
 
@@ -710,6 +719,25 @@
 
   <!-- Toast Notification -->
   <div id="toast" role="status" aria-live="polite" aria-atomic="true" class="fixed left-1/2 bottom-20 -translate-x-1/2 z-50 pointer-events-none opacity-0 translate-y-4 transition-all duration-300 px-6 py-3 rounded-full bg-surface-container-high text-on-surface shadow-2xl flex items-center gap-2.5 font-label-md font-bold border border-outline-variant/30"></div>
+
+  <section id="first-run-onboarding" class="first-run-screen" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-desc" aria-hidden="true">
+    <div class="first-run-glow first-run-glow-a"></div><div class="first-run-glow first-run-glow-b"></div>
+    <div class="first-run-content">
+      <div class="first-run-brand"><img src="/static/icon.png" alt=""><span>FEYORA</span></div>
+      <p class="first-run-eyebrow" id="first-run-eyebrow">PRIMA CONFIGURAZIONE</p>
+      <h1 id="first-run-title">La tua esperienza, pronta al meglio.</h1>
+      <p id="first-run-desc" class="first-run-intro">Installa il widget FEYORA per aprire i controlli rapidi mentre giochi, senza interrompere la partita.</p>
+      <div class="first-run-features">
+        <article class="first-run-feature"><span class="material-symbols-outlined">widgets</span><div><h2 id="first-run-widget-title">FEYORA su Game Bar</h2><p id="first-run-widget-desc">Apri il Control Center mentre giochi, senza interrompere la partita.</p></div><span class="material-symbols-outlined feature-check" id="first-run-widget-check" aria-hidden="true">check_circle</span></article>
+      </div>
+      <p id="first-run-status" class="first-run-status" role="status" aria-live="polite"></p>
+      <div class="first-run-actions">
+        <button id="first-run-install" class="first-run-primary" type="button" data-f><span class="material-symbols-outlined">download</span><span id="first-run-install-label">Installa estensione Game Bar</span></button>
+        <button id="first-run-continue" class="first-run-secondary" type="button" data-f><span id="first-run-continue-label">Continua a FEYORA</span><span class="material-symbols-outlined">arrow_forward</span></button>
+      </div>
+      <p class="first-run-hint" id="first-run-hint">Potrai installarla o riprovare in seguito dalle Impostazioni di FEYORA.</p>
+    </div>
+  </section>
 
 </div>
 

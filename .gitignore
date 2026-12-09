@@ -6,6 +6,12 @@ dist/
 installer_output/
 redist/
 stitch_temp/
+gamebar_widget/bin/
+gamebar_widget/obj/
+gamebar_widget/AppPackages/
+/gamebar_fse/bin/
+/gamebar_fse/obj/
+/gamebar_fse/AppPackages/
 data/launcher_data.json
 *.log
 .env
@@ -40,3 +46,7 @@ data/launcher_data.json
 *.pfx
 secrets.*
 credentials.*
+
+# Local performance sensor build outputs
+performance_sensors/bin/
+performance_sensors/obj/
