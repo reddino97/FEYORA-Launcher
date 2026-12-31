@@ -1,7 +1,7 @@
 """Bounded two-level cache for reconstructible FEYORA resources.
 
 L1 stores weighted Python objects in an LRU. L2 stores JSON metadata in a small
-SQLite index and binary resources as atomic files under LocalAppData. Cache keys
+SQLite index and binary resources as atomic files in the user's cache directory. Cache keys
 are hashed before persistence so URLs, search terms and account identifiers are
 not written to the index. This module must never be used for settings, tokens,
 game saves, or user-selected artwork.
@@ -46,10 +46,11 @@ def _cache_root() -> Path:
     override = os.environ.get("FEYORA_CACHE_DIR")
     if override:
         return Path(override).expanduser().resolve()
-    local = os.environ.get("LOCALAPPDATA")
-    if not local:
-        local = str(Path.home() / "AppData" / "Local")
-    return Path(local) / "FEYORA" / "Cache"
+    if os.name == "nt":
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    return root / "FEYORA" / "Cache"
 
 
 @dataclass

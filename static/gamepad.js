@@ -16,6 +16,10 @@ class GamepadEngine {
     this.systemButtonChordActive = false;
     this.rumbleEnabled = true;
     this.rumbleScale = 1;
+    this.rumbleUntil = 0;
+    this.rumbleStrength = 0;
+    this.isLinux = navigator.platform.startsWith('Linux');
+    this.nativeInput = new URLSearchParams(window.location.search).get('native_gamepad') === '1';
 
     // Focus system
     this.currentZone = 'carousel'; // 'carousel' | 'header' | 'actions' | 'settings' | 'profile' | 'modal_details' | 'modal_cover' | 'modal_launch'
@@ -29,7 +33,7 @@ class GamepadEngine {
 
     this.callbacks = {};
     this.initEvents();
-    this.startPolling();
+    if (!this.nativeInput) this.startPolling();
   }
 
   on(action, callback) {
@@ -40,6 +44,10 @@ class GamepadEngine {
     if (this.callbacks[action]) {
       this.callbacks[action](data);
     }
+  }
+
+  setNativeController(id) {
+    this.trigger('connectionChange', { connected: Boolean(id), id: id || '' });
   }
 
   initEvents() {
@@ -99,8 +107,6 @@ class GamepadEngine {
         Y: 'y',
         x: 'x',
         X: 'x',
-        c: 'x',
-        C: 'x',
         i: 'info',
         I: 'info',
         q: 'lb',
@@ -109,16 +115,16 @@ class GamepadEngine {
         E: 'rb',
         PageUp: 'lt',
         PageDown: 'rt',
-        s: 'start',
-        S: 'start',
+        s: 'select',
+        S: 'select',
         m: 'start',
         M: 'start',
         p: 'select',
         P: 'select',
         v: 'select',
         V: 'select',
-        r: 'l3',
-        R: 'l3'
+        r: 'refresh',
+        R: 'refresh'
       };
 
       const act = keyMap[e.key];
@@ -130,11 +136,17 @@ class GamepadEngine {
   }
 
   rumble(weak = 0.2, strong = 0.0, duration = 80) {
-    if (!this.rumbleEnabled) return;
+    if (!this.rumbleEnabled || this.hudSuppressed || document.hidden || !document.hasFocus()) return;
+    const now = performance.now();
+    const strength = weak + strong;
+    // Repeated navigation must not interrupt a confirmation or launch pulse.
+    if (now < this.rumbleUntil && strength <= this.rumbleStrength) return;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads[this.gamepadIndex];
     if (pad && pad.vibrationActuator) {
       try {
+        this.rumbleUntil = now + duration + 35;
+        this.rumbleStrength = strength;
         pad.vibrationActuator.playEffect('dual-rumble', {
           startDelay: 0,
           duration: duration,
@@ -146,11 +158,11 @@ class GamepadEngine {
   }
 
   rumbleSoft() {
-    this.rumble(0.18, 0.0, 50);
+    this.rumble(0.14, 0.02, 30);
   }
 
   rumbleHeavy() {
-    this.rumble(0.5, 0.7, 220);
+    this.rumble(0.42, 0.48, 160);
   }
 
   startPolling() {
@@ -233,7 +245,8 @@ class GamepadEngine {
     this.checkEdge('rt', btn(7), true, () => this.handleAction('rt'));
 
     this.checkStartSelect(btn(9), btn(8));
-    this.checkEdge('l3', btn(10), false, () => this.handleAction('l3'));
+    // Su Windows il tasto Guida appartiene alla Game Bar e all'HUD nativo.
+    if (this.isLinux) this.checkEdge('guide', btn(16), false, () => this.handleAction('guide'));
   }
 
   checkStartSelect(start, select) {
@@ -279,8 +292,19 @@ class GamepadEngine {
     }
   }
 
-  handleAction(action) {
-    if (document.visibilityState === 'hidden' || !document.hasFocus()) return;
+  handleAction(action, native = false) {
+    if (document.visibilityState === 'hidden' || (!native && !document.hasFocus())) return;
+    // Distinct tactile weights: navigation tick, confirm, back, section, action.
+    const feedback = {
+      left: [0.14, 0.02, 30], right: [0.14, 0.02, 30],
+      up: [0.14, 0.02, 30], down: [0.14, 0.02, 30],
+      a: [0.3, 0.16, 65], b: [0.1, 0.22, 55],
+      lb: [0.24, 0.08, 55], rb: [0.24, 0.08, 55],
+      lt: [0.2, 0.04, 35], rt: [0.2, 0.04, 35],
+      x: [0.22, 0.08, 45], y: [0.3, 0.06, 55],
+      start: [0.18, 0.12, 60], select: [0.18, 0.12, 60]
+    }[action];
+    if (feedback) this.rumble(...feedback);
     this.trigger('action', { action, zone: this.currentZone });
   }
 }

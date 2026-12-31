@@ -62,7 +62,8 @@ class DiscordTests(unittest.TestCase):
             root = Path(temporary)
             (root / "discord_bridge.dll").touch()
             (root / "discord_partner_sdk.dll").touch()
-            with patch.object(discord_social.paths, "FROZEN", True), \
+            with patch.object(discord_social, "LINUX", False), \
+                 patch.object(discord_social.paths, "FROZEN", True), \
                  patch.object(discord_social.sys, "executable", str(root / "FEYORA.exe")), \
                  patch.object(discord_social, "_sdk_root", return_value=root / "missing-sdk"), \
                  patch.object(discord_social, "_enabled", return_value=True), \

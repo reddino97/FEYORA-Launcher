@@ -8,7 +8,7 @@ This document records phase 1 of the HUD work: the existing application structur
 
 - `main.py` starts one local FastAPI server and creates one `pywebview` window using the Edge Chromium runtime. It exposes a small native API to JavaScript.
 - `server.py` owns the launcher API, game launch requests, settings persistence, system helpers, and cache/memory mode. User settings are stored in the existing launcher data file through `load_data` and `save_data`.
-- `static/index.html`, `static/app.js`, and `static/style.css` form the current launcher UI. Modal focus and controller navigation are handled in JavaScript.
+- `static/index.html`, `static/app.js`, and the style sheets listed in `index.html` form the current launcher UI. Colors live only in `static/themes.css`; `static/app.css` is compiled Tailwind, loaded in a cascade layer so the other sheets override it without `!important`. Modal focus and controller navigation are handled in JavaScript.
 - `static/gamepad.js` polls the browser Gamepad API only while its page is visible and focused. It therefore cannot open a panel after the game takes foreground.
 - Game launch currently starts the selected executable or URI and enables the existing cache manager's game mode. The launch route does not track the resulting game process or window.
 - `feyora.spec` packages the Python application and static assets into the existing executable. There is no overlay executable or second WebView today.
@@ -106,3 +106,69 @@ Commands are session-scoped, ordered, consumed once and expire. Actions requirin
 The launcher must be running, but the native HUD can remain off. If native HUD is also enabled, select the Game Bar-compatible mode to avoid the existing native-mode Game Bar suppression. Install launcher and widget together. The setup installs missing frameworks separately to avoid unused `DependencyPath` entries (`0x80073CF3`) and removes old versioned widget packages during upgrades.
 
 Automated checks cover data-only IPC, independent service startup, action routing, sampler lifecycle and dismissal-before-focus behavior. Compilation validates the XAML/C# app. Physical-controller navigation, visual sizing inside Game Bar and real-game foreground handoff require interactive device verification.
+
+## Linux Gamescope overlay window
+
+When FEYORA runs inside Gamescope (`run-gamescope.sh`), `gamescope_overlay.py` shows the panel as a transparent X11 window tagged `STEAM_OVERLAY`. Gamescope composites it above the focused game, scales it to the output and leaves focus on the game. Nothing is injected into the game, so 32-bit and EGL titles are not excluded by design. The HUD host process owns the window, grabs every known gamepad while the panel is visible, and ignores the duplicate Guide press produced by Steam Input's virtual pad. The game must run in the same Gamescope instance.
+
+The panel has eight sections. `gamescope_overlay.py` splits the work across three threads: controller input selects, a worker runs commands and reads metrics (only while the panel is open), GTK draws an immutable `View`. `gamescope_view.py` builds that view (sections, pop-up lists, labels), `gamescope_panel.py` draws and animates it, and `gamescope_canvas.py` provides the shared drawing primitives with the launcher's theme colours; its fonts and icons are generated from the launcher's by `build-hud-assets.py`. `gamescope_system.py` holds the system functions and uses Gamescope's root-window atoms, `gamescopectl`, `wpctl`, `pw-dump`, `powerprofilesctl` and sysfs; `gamescope_media.py` handles MPRIS players and artwork, and opens players on the desktop through `systemd-run --user`, outside Gamescope. The FPS counter (`gamescope_osd.py`) is a second window tagged `GAMESCOPE_EXTERNAL_OVERLAY`, updated twice per second from the per-frame messages Gamescope sends on its `mangoapp` System V queue. That queue has a single consumer, so running `mangoapp` at the same time would split the frames between the two. Window switching lives in `gamescope_windows.py`. Outside Steam mode Gamescope always focuses the window mapped last and offers no way to pick another, but it skips fully transparent ones: to raise a window, FEYORA sets `_NET_WM_WINDOW_OPACITY` to 0 on those above it, then rewrites `GAMESCOPECTRL_BASELAYER_WINDOW` (as 0, which forces nothing) so that focus is evaluated again. Nothing is unmapped or minimised, so games are not disturbed. Each hidden window carries its previous opacity in `_FEYORA_HIDDEN`, which lets a restarted overlay restore it after a crash; a once-per-second check returns to the previously used window when the front one closes. The gamepad mouse (`PadMouse` in `gamescope_discord.py`) grabs the controllers and drives the pointer through XTEST for the processes the user chose. Gamescope only draws the pointer of a real mouse, so `OverlayWindow` draws its own, converting the position inside the front window to screen coordinates. Discord follows the same rules and the same keys; the only difference is that the mouse is switched on for it the first time it comes to the front, or whenever it is opened from the launcher. The launcher's Discord button sends `SIGUSR2` to the overlay, which moves Discord from the desktop, asking for a second press if that would end a call; `SIGUSR1` only raises it. Force-closing a window ends its process tree, or the whole Steam client without its games. Closing a game targets the children of Steam's `SteamLaunch` reaper, or the window's own process tree outside Steam. Discord Social and the Game Bar settings remain Windows only.
+
+The panel is black glass and Gamescope blurs the game behind it in real time (`GAMESCOPE_BLUR_MODE` 1, only where overlay windows are translucent). The mode is set only while the panel is open, and suspended for three seconds after a scaling choice, because Gamescope skips its filters while blurring. `gamescope_keyboard.py` holds the state of the on-screen keyboard, used for Wi-Fi passwords and, in gamepad mouse mode, for typing into other programs: it opens after a click when the X cursor is a text one, and characters go through XTEST with unshifted or spare keycodes, because Gamescope decides the modifiers. `gamescope_network.py` reads and changes connections through `nmcli`; Wi-Fi passwords travel on standard input, never as arguments. `gamescope_bluetooth.py` talks to BlueZ through `busctl`; discovery runs in a `bluetoothctl` process, because BlueZ stops it when the client that asked for it exits, and only while the device list is open. Gamescope blends overlays in linear light, so `GLASS` in `gamescope_panel.py` uses alpha 0.95 to look like 75% black. `game_mods.py` manages OptiScaler (a per-game local protonfix that sets `PROTON_USE_OPTISCALER`) and NoExcuse-FG (downloaded from its author, checked by hash, installed next to the game's own library). Both fail closed: they need Steam to list the game as single-player only and no anti-cheat file in its folder.
+
+VRR and HDR are requested through Gamescope's root-window atoms (`SCREEN` in `gamescope_system.py`); the tiles are disabled unless Gamescope reports that the output supports them, which in a nested session depends on the desktop's own display settings. The choice is saved with the overlay preferences and applied again at start. Controller charge is read from sysfs once a minute while the panel is closed.
+
+Panel motion runs in GTK's frame clock with interruptible springs. The tick callback removes itself once everything has settled, so an idle or closed panel draws nothing; text layouts are cached because composing them dominated the frame cost. The launcher's **Reduce motion** setting is re-read whenever the panel opens.
+
+### Fullscreen windows
+
+Gamescope upscales a window smaller than the output, which blurs text. `gamescope_fullscreen.py`, a thread in the launcher process so that it works with the overlay off, listens for `MapNotify` and asks Gamescope to add `_NET_WM_STATE_FULLSCREEN`. Do not replace it with `--force-windows-fullscreen`: that also resizes games running below the output resolution, which breaks FSR. Fixed-size windows are resized only when they set `WM_CLIENT_LEADER`, as GTK and Qt do and SDL, GLFW and Wine do not. The original size is kept in the `_FEYORA_SIZE` property, because `LaunchWatch` tells launchers from games by size.
+
+### Desktop services
+
+`session_services.py` runs in the overlay process and stands in for the desktop only where needed:
+
+| Where | Notifications | Media keys, passwords |
+| --- | --- | --- |
+| Gamescope on the desktop | heard with `busctl monitor` | GNOME |
+| Game mode | heard with `busctl monitor` | FEYORA |
+| FEYORA session (Legacy) | FEYORA owns the bus name | FEYORA |
+
+GNOME keeps the notification name in game mode, because it is still running on another virtual terminal. polkit picks its agent by session, and everything the Flatpak starts belongs to the desktop's one, so there FEYORA cannot register for the session. `PolkitAgent.run` registers for a single process instead, the parent of `pkexec`, which covers FEYORA's own commands but not those of other programs.
+
+## FEYORA Legacy: the overlay without Gamescope
+
+`FEYORA_LEGACY=1`, set by the Legacy Flatpak and by `run-legacy.sh`, selects the desktop hooks; `session.py` is the only place that reads it for the rest of the code (`host.py` reads the variable itself, since it is imported by everything). The overlay host, worker, view and drawing code are shared. `GameSystem._connect`, `_open_windows`, `_open_frames` and `_candidates`, and `OverlayWindow._open_window` and `_show_window`, are the seams that `legacy_overlay.py` overrides.
+
+- **The HUD is drawn in the game's frame** when a hook is connected, and in a window otherwise. `HudSurface` (`legacy_overlay.py`) makes that choice and re-checks it every 250 ms: a game counts as connected while it has presented within the last second, and as broken if ten frames pass without the HUD being drawn.
+- **Hooks** live in `frame_layer/`: `frame_vulkan.c` is an implicit Vulkan layer, `frame_gl.c` an `LD_PRELOAD` library for GLX and EGL. FEYORA draws with Cairo into a sealed memfd; the hook only uploads and blends it before the present. `frame_shared.h` is the protocol, and its header layout must match `legacy_frame.py` byte for byte. The abstract `SEQPACKET` socket `feyora-frame-<uid>` passes the descriptor, which works across Flatpak and Steam's container.
+- **Scope of the layer.** `legacy_frame.install()` registers it for the user at start and `uninstall()` removes it on exit. Every Vulkan program would load it, so it declines during loader negotiation unless the process belongs to a game launch and FEYORA is listening. The OpenGL hook reaches only games FEYORA starts itself.
+- **Fallback cases**: HDR, protected swapchains, formats without blending, and surfaces under 320x200. `FEYORA_FRAME=0` disables the hooks; `DISABLE_FEYORA_FRAME=1` disables the layer for one game.
+- **Building**: `frame_layer/build.sh DIR [64] [32]`; run `frame_layer/build.sh --shaders` after editing `hud.vert` or `hud.frag` to regenerate `hud_spirv.h`. `run-legacy.sh` and `build-flatpak.sh --legacy` call it.
+- **Windows** are override-redirect, click-through X11 windows, which Mutter keeps above fullscreen games without focusing them. They are unmapped whenever nothing is shown, so the compositor can scan the game out directly; the FPS counter is only as large as its card.
+- **Window list and focus** come from `_NET_CLIENT_LIST_STACKING` and `_NET_ACTIVE_WINDOW`; switching sends a pager activation request. `DesktopWindows.follow` never moves focus, because a Wayland window in front is invisible to X11. Process ids come from the X-Resource extension, since `_NET_WM_PID` is namespaced inside a Flatpak.
+- **The game** is a window whose process inherited `FEYORA_LEGACY=1`, runs under Steam's reaper, or appeared during a launch. Other desktop programs must never qualify: "Close game" terminates processes.
+- **Frame times** come from the hook, or from XDamage notifications on the game's window without one. The FPS limit also lives in the hook, so it needs one. **Captures** are `XGetImage` on the game's window; an HUD drawn in the frame is hidden while the capture is taken.
+- **Pointer and keyboard** go through a `uinput` device. XTEST is only the fallback: under GNOME Wayland, Xwayland routes it through the remote-desktop portal, which asks for permission. The desktop draws the pointer. Never emit `uinput` events in tests: they reach the real session.
+
+### The FEYORA session
+
+`linux_session/legacy-setup.sh` adds a login session that runs Mutter with FEYORA as its only client. `game_mode.py` installs it and writes `session/command`, which says what to open. The root-owned copy of `legacy-session.sh` supervises it, so it keeps working when the Flatpak is broken.
+
+- **Failure count.** It is written to disk before each start and cleared 20 seconds after FEYORA sends `ready`, so a hard lock-up followed by a power-off counts too. At two, the script replaces itself with `gnome-session` in the same login.
+- **Requests** use the same FIFO as the Gamescope game mode; `desktop` also ends in GNOME.
+- **`session_services.py`** adds the notification server, media keys (`XGrabKey` on the root window) and polkit agent. The overlay is therefore always on in this session.
+- **Passwords** go from the GTK entry to `polkit_relay.py`, which runs on the host because polkit's helper socket is not visible in the sandbox. Never log its input. Tests must use a private system bus and a masked `/run/polkit`.
+- **Flatpak permissions.** `build-flatpak.sh` adds the notification name to the Legacy manifest; both manifests can reach polkit.
+- **Keyboard layout** is the system one (`localectl`), which Mutter reads by itself; GNOME's per-user layout does not apply.
+
+## Launcher motion
+
+`static/motion.js` decorates the global functions of `app.js` by name and contains no application logic: removing the script leaves navigation unchanged, and errors inside an animation are caught. It uses the Web Animations API with spring curves sampled into CSS `linear()`, so no library is needed. Animate `translate`, `scale` and `opacity` only, since themes own `transform`, and never move a carousel card horizontally: centering measures its position relative to the rail. Card growth and neighbour spacing must keep the theme's shared transition; the bounce is a separate `scale` pulse that starts once the selection rests.
+
+`FEYORA_ENABLE_VULKAN_HUD_LAYER=1` selects the older renderer below, which is also used when a game is launched from FEYORA outside a Gamescope session.
+
+## Linux game-frame HUD renderer
+
+The Linux HUD is rendered in the game process: FEYORA injects its Vulkan layer and GLX hook into games it launches, and runs them in Gamescope when the HUD setting is enabled. The layer draws into the game's presented frame; the separate HUD host handles Guide input and panel actions and shares visibility/selection state with the renderer. No Steam overlay or per-title launch option is used.
+
+If Steam or another launcher is already running outside Gamescope, a launch request may be forwarded to that existing client and the game can escape FEYORA's injected environment. FEYORA leaves the launch behavior intact and warns that the HUD is not guaranteed in that case. `run-gamescope.sh` leaves this renderer disabled by default.

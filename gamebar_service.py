@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 import urllib.request
+from copy import deepcopy
 from gamebar_bridge import GameBarBridge
 from hud_runtime import HudWorker
 
@@ -43,7 +44,8 @@ class GameBarService:
         self.magpie_game_paths = set()
         self.magpie_paths_loaded = False
         self.last_auto_magpie_pid = None
-        self.model = dict(status='FEYORA connesso', busy=[], osd=False, windows=[], target_pid=None,
+        self.model = dict(status='FEYORA connesso', busy=[], osd=False, osd_position=self.osd.position_name,
+                          windows=[], target_pid=None,
                           display=dict(width=0, height=0, options=[]),
                           magpie=dict(installed=False, modes=[], current=-1, active=False, status='Verifica Magpie…'),
                           discord=dict(connected=False, friends=[], status='unavailable'), performance={})
@@ -65,6 +67,8 @@ class GameBarService:
         self.monitor.stop()
 
     def request(self, path, body=None):
+        if not self.base_url:
+            raise RuntimeError('Game Bar service is not connected to FEYORA')
         request = urllib.request.Request(self.base_url + path,
             data=json.dumps(body).encode() if body is not None else None,
             headers={'Cookie': 'feyora_session=' + self.token, 'Content-Type': 'application/json'})
@@ -73,7 +77,7 @@ class GameBarService:
 
     def snapshot(self):
         with self.lock:
-            return json.loads(json.dumps(self.model))
+            return deepcopy(self.model)
 
     def _run(self):
         while not self.stop_event.is_set():
@@ -202,7 +206,8 @@ class GameBarService:
         if not isinstance(action, str):
             return False
         if action in {'close', 'force_close', 'launcher', 'window_switcher', 'magpie_toggle', 'magpie_open',
-                      'magpie_install', 'magpie_info', 'magpie_remember', 'performance_osd', 'presentmon_install',
+                      'magpie_install', 'magpie_info', 'magpie_remember', 'performance_osd',
+                      'performance_osd_position', 'presentmon_install',
                       'taskmgr', 'volume_up', 'volume_down', 'volume_mute', 'sndvol', 'audio_settings',
                       'spotify_prev', 'spotify_toggle', 'spotify_next', 'discord_connect',
                       'discord_refresh', 'discord_open', 'snip', 'screenshots', 'gamebar_settings'}:
@@ -316,6 +321,10 @@ class GameBarService:
             self.osd.set_enabled(enabled)
             with self.lock:
                 self.model['osd'] = enabled
+        elif action == 'performance_osd_position':
+            position = self.osd.cycle_position()
+            with self.lock:
+                self.model['osd_position'] = position
         elif action.startswith('spotify_'):
             result = self.request('/api/media/control', {'cmd': {'spotify_prev': 'prev',
                 'spotify_toggle': 'toggle', 'spotify_next': 'next'}[action]})

@@ -1,43 +1,73 @@
-﻿<Page x:Class="Feyora.GameBarWidget.WidgetPage"
+<Page x:Class="Feyora.GameBarWidget.WidgetPage"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Background="#0A0C10" RequestedTheme="Dark" KeyDown="Page_KeyDown" XYFocusKeyboardNavigation="Enabled">
+ Background="#071115" RequestedTheme="Dark" KeyDown="Page_KeyDown" XYFocusKeyboardNavigation="Enabled">
  <Page.Resources>
-  <SolidColorBrush x:Key="ButtonBackground" Color="#202328"/>
-  <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#23353C"/>
-  <SolidColorBrush x:Key="ButtonForeground" Color="#E6EBF1"/>
-  <SolidColorBrush x:Key="ButtonBorderBrush" Color="#2C3139"/>
-  <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#C3F5FF"/>
+  <AcrylicBrush x:Key="PanelAcrylic" BackgroundSource="HostBackdrop" TintColor="#163F3F" TintOpacity="0.78" FallbackColor="#123E40"/>
+  <AcrylicBrush x:Key="CardAcrylic" BackgroundSource="HostBackdrop" TintColor="#16443F" TintOpacity="0.72" FallbackColor="#16443F"/>
+  <SolidColorBrush x:Key="ButtonBackground" Color="#123E40"/>
+  <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#1D554E"/>
+  <SolidColorBrush x:Key="ButtonForeground" Color="#F2F7FA"/>
+  <SolidColorBrush x:Key="ButtonBorderBrush" Color="Transparent"/>
+  <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="Transparent"/>
   <Style TargetType="Button">
    <Setter Property="MinHeight" Value="44"/><Setter Property="Padding" Value="14,10"/>
    <Setter Property="FontSize" Value="14"/><Setter Property="CornerRadius" Value="14"/>
    <Setter Property="HorizontalAlignment" Value="Stretch"/>
    <Setter Property="HorizontalContentAlignment" Value="Left"/>
-   <Setter Property="FocusVisualPrimaryBrush" Value="#C3F5FF"/>
+   <Setter Property="Background" Value="{StaticResource ButtonBackground}"/>
+   <Setter Property="Foreground" Value="{StaticResource ButtonForeground}"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="UseSystemFocusVisuals" Value="False"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Grid Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+       <VisualStateManager.VisualStateGroups>
+        <VisualStateGroup x:Name="CommonStates">
+         <VisualState x:Name="Normal"/>
+         <VisualState x:Name="PointerOver"><VisualState.Setters><Setter Target="Feedback.Opacity" Value="0.5"/></VisualState.Setters></VisualState>
+         <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="Feedback.Opacity" Value="1"/></VisualState.Setters></VisualState>
+         <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="Caption.Opacity" Value="0.4"/></VisualState.Setters></VisualState>
+        </VisualStateGroup>
+        <VisualStateGroup x:Name="FocusStates">
+         <VisualStateGroup.Transitions><VisualTransition GeneratedDuration="0:0:0.14"/></VisualStateGroup.Transitions>
+         <VisualState x:Name="Unfocused"/>
+         <VisualState x:Name="Focused"><VisualState.Setters><Setter Target="FocusFill.Opacity" Value="1"/></VisualState.Setters></VisualState>
+         <VisualState x:Name="PointerFocused"><VisualState.Setters><Setter Target="FocusFill.Opacity" Value="1"/></VisualState.Setters></VisualState>
+        </VisualStateGroup>
+       </VisualStateManager.VisualStateGroups>
+       <Border x:Name="Feedback" Background="#2224B9D2" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+       <Border x:Name="FocusFill" Background="#5524B9D2" CornerRadius="{TemplateBinding CornerRadius}" Opacity="0"/>
+       <ContentPresenter x:Name="Caption" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Center"/>
+      </Grid>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
   </Style>
  </Page.Resources>
  <Grid Padding="16,12" RowSpacing="14">
+  <Grid.Transitions><TransitionCollection><EntranceThemeTransition IsStaggeringEnabled="False"/></TransitionCollection></Grid.Transitions>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Grid ColumnSpacing="10">
    <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <Border Background="#C3F5FF" CornerRadius="14" Width="40" Height="40"><TextBlock Text="F" Foreground="#00363D" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-   <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="FEYORA" FontSize="19" FontWeight="SemiBold" Foreground="#E6EBF1"/><TextBlock Text="CONTROL CENTER" FontSize="10" CharacterSpacing="180" Foreground="#AEB7C2"/></StackPanel>
-   <TextBlock x:Name="ClockText" Grid.Column="2" Foreground="#C3F5FF" FontSize="20" VerticalAlignment="Center"/>
+   <Border Background="#D8EF49" CornerRadius="14" Width="40" Height="40"><TextBlock Text="F" Foreground="#101809" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+   <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="FEYORA" FontSize="19" FontWeight="SemiBold" Foreground="#F2F7FA"/><TextBlock Text="CONTROL CENTER" FontSize="10" CharacterSpacing="180" Foreground="#AEBDC8"/></StackPanel>
+   <TextBlock x:Name="ClockText" Grid.Column="2" Foreground="#D8EF49" FontSize="20" VerticalAlignment="Center"/>
   </Grid>
   <ScrollViewer x:Name="BodyScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel Spacing="14">
-    <TextBlock Text="Apri una sezione per vedere i comandi. Premi di nuovo per richiuderla." FontSize="12" Foreground="#AEB7C2" TextWrapping="Wrap"/>
-    <Border x:Name="ConnectionPanel" Background="#23353C" CornerRadius="16" Padding="14">
-     <StackPanel Spacing="10"><TextBlock x:Name="ConnectionText" Text="Collegamento a FEYORA…" Foreground="#C3F5FF" TextWrapping="Wrap"/><Button Content="Apri FEYORA" Click="Launch_Click"/></StackPanel>
+    <TextBlock Text="Apri una sezione per vedere i comandi. Premi di nuovo per richiuderla." FontSize="12" Foreground="#AEBDC8" TextWrapping="Wrap"/>
+    <Border x:Name="ConnectionPanel" Background="{StaticResource PanelAcrylic}" CornerRadius="16" Padding="14">
+     <StackPanel Spacing="10"><TextBlock x:Name="ConnectionText" Text="Collegamento a FEYORA…" Foreground="#D8EF49" TextWrapping="Wrap"/><Button Content="Apri FEYORA" Click="Launch_Click"/></StackPanel>
     </Border>
     <StackPanel x:Name="Navigation" Spacing="8"/>
    </StackPanel>
   </ScrollViewer>
   <StackPanel Grid.Row="2" Spacing="6">
-   <Border Height="1" Background="#2C3139"/>
-   <TextBlock x:Name="StatusText" Text="In attesa del launcher" FontSize="11" Foreground="#AEB7C2" TextWrapping="Wrap" MaxLines="2"/>
-   <TextBlock x:Name="NavigationHint" FontSize="11" Foreground="#AEB7C2" TextWrapping="Wrap"/>
-   <TextBlock Text="LB / RB  Cambia sezione · ↑ / ↓  Naviga" FontSize="10" Foreground="#CDBDFF" TextWrapping="Wrap"/>
+   <TextBlock x:Name="StatusText" Text="In attesa del launcher" FontSize="11" Foreground="#AEBDC8" TextWrapping="Wrap" MaxLines="2"/>
+   <TextBlock x:Name="NavigationHint" FontSize="11" Foreground="#AEBDC8" TextWrapping="Wrap"/>
+   <TextBlock Text="LB / RB  Cambia sezione · ↑ / ↓  Naviga" FontSize="10" Foreground="#70E0ED" TextWrapping="Wrap"/>
   </StackPanel>
  </Grid>
 </Page>

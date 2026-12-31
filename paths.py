@@ -21,8 +21,11 @@ else:
 
 STATIC_DIR = os.path.join(RES_DIR, "static")
 
-_appdata = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
-USER_DIR = os.path.join(_appdata, APP_NAME)   # log e dati dell'exe
+if sys.platform == "win32":
+    _user_root = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
+else:
+    _user_root = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+USER_DIR = os.path.join(_user_root, APP_NAME)   # log e dati dell'app compilata
 LOG_FILE = os.path.join(USER_DIR, "feyora.log")
 
 _override = os.environ.get("FEYORA_DATA_DIR")

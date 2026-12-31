@@ -47,6 +47,15 @@ def validate(key):
     return True
 
 
+def search(key, name):
+    """The game with this title, or the most similar one."""
+    results = _get(key, "/search/autocomplete/" + urllib.parse.quote(name or "", safe=""))
+    if not isinstance(results, list) or not results:
+        return {}
+    wanted = _norm(name)
+    return next((game for game in results if _norm(game.get("name")) == wanted), results[0])
+
+
 def find_game_id(key, name, appid=None):
     if appid:
         try:
@@ -55,43 +64,43 @@ def find_game_id(key, name, appid=None):
                 return game["id"]
         except SgdbError:
             pass
-    results = _get(key, "/search/autocomplete/" + urllib.parse.quote(name or "", safe=""))
-    if not isinstance(results, list) or not results:
-        return None
-    wanted = _norm(name)
-    exact = next((game for game in results if _norm(game.get("name")) == wanted), None)
-    return (exact or results[0]).get("id")
+    return search(key, name).get("id")
 
 
-def _art(data, limit):
+def _art(data, kind, limit):
+    """The most voted first, after the ones too small for the screen are moved to the end."""
+    import artwork      # it imports this module
+
     if not isinstance(data, list):
         return []
-    data = sorted(data, key=lambda item: item.get("score") or 0, reverse=True)
-    return [
-        {"url": item["url"], "thumb": item.get("thumb") or item["url"]}
-        for item in data[:limit]
-        if isinstance(item, dict) and item.get("url")
-    ]
+    data = [item for item in data if isinstance(item, dict) and item.get("url")]
+    data.sort(key=lambda item: item.get("score") or 0, reverse=True)
+    return artwork.rank(kind, [
+        {"url": item["url"], "thumb": item.get("thumb") or item["url"],
+         "width": item.get("width") or 0, "height": item.get("height") or 0}
+        for item in data
+    ])[:limit]
 
 
 def covers(key, gid, limit=12):
-    """Available cover artwork; SGDB chooses the available dimensions."""
-    return _art(_get(key, f"/grids/game/{gid}"), limit)
+    """Available cover artwork, vertical and sharp first."""
+    return _art(_get(key, f"/grids/game/{gid}"), "cover", limit)
 
 
 def backgrounds(key, gid, limit=12):
-    """Available background artwork, without a forced aspect-ratio filter."""
-    return _art(_get(key, f"/heroes/game/{gid}"), limit)
+    """Available background artwork, large enough for the whole screen first."""
+    return _art(_get(key, f"/heroes/game/{gid}"), "background", limit)
 
 
 def art_for(key, name, appid=None):
     gid = find_game_id(key, name, appid)
     if not gid:
         return {"gid": None, "cover": None, "background": None}
-    cover_list = covers(key, gid, 1)
-    background_list = backgrounds(key, gid, 1)
+    cover = next(iter(covers(key, gid, 1)), None)
+    background = next(iter(backgrounds(key, gid, 1)), None)
     return {
         "gid": gid,
-        "cover": cover_list[0]["url"] if cover_list else None,
-        "background": background_list[0]["url"] if background_list else None,
+        "cover": cover and cover["url"],
+        "background": background and background["url"],
+        "found": {"cover": cover, "background": background},
     }

@@ -1,8 +1,8 @@
 """Epic Games account/library client adapted from the public Playnite flow.
 
 Epic's launcher account/library endpoints are not a documented public library API
-and may change without notice. Tokens are protected with Windows DPAPI and stay
-on this PC. No account password or browser cookie is read or stored here.
+and may change without notice. Tokens stay on this PC: protected with DPAPI on
+Windows, in a file only the user can read elsewhere. No account password or browser cookie is read or stored here.
 """
 import base64
 import ctypes
@@ -42,7 +42,7 @@ class _DataBlob(ctypes.Structure):
 
 def _dpapi(data, protect):
     if os.name != "nt":
-        raise RuntimeError("La protezione dei token Epic è disponibile solo su Windows.")
+        return bytes(data)      # fuori da Windows lo protegge il permesso 0600 del file
     raw = bytes(data)
     buf = ctypes.create_string_buffer(raw, len(raw))
     source = _DataBlob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte)))
@@ -86,7 +86,7 @@ def _save_tokens(tokens):
     os.makedirs(paths.DATA_DIR, exist_ok=True)
     protected = _dpapi(json.dumps(tokens, separators=(",", ":")).encode("utf-8"), True)
     tmp_path = _TOKEN_FILE + ".tmp"
-    with open(tmp_path, "wb") as token_file:
+    with open(tmp_path, "wb", opener=lambda path, flags: os.open(path, flags, 0o600)) as token_file:
         token_file.write(protected)
         token_file.flush()
         os.fsync(token_file.fileno())

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -13,6 +13,7 @@ using Windows.UI.Xaml.Automation;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Media.Animation;
 using Microsoft.Gaming.XboxGameBar;
 
 namespace Feyora.GameBarWidget
@@ -60,6 +61,7 @@ namespace Feyora.GameBarWidget
   {
    InitializeComponent();
    ContentPanel = new StackPanel { Spacing = 10, Margin = new Thickness(10, 4, 0, 8) };
+   ContentPanel.ChildrenTransitions = new TransitionCollection { new EntranceThemeTransition { IsStaggeringEnabled = true } };
    for (int i = 0; i < categories.Length; i++) {
     var index = i;
     var row = new Grid { ColumnSpacing = 10 };
@@ -214,8 +216,8 @@ namespace Feyora.GameBarWidget
    for (int i = 0; i < categoryButtons.Count; i++) {
     var tab = categoryButtons[i];
     bool open = expanded && i == category;
-    tab.Background = open ? Brush(195,245,255) : Brush(22,24,27);
-    tab.Foreground = open ? Brush(0,54,61) : Brush(230,235,241);
+    tab.Background = open ? Brush(216,239,73) : Brush(18,62,64);
+    tab.Foreground = open ? Brush(16,24,9) : Brush(242,247,250);
     categoryIndicators[i].Text = open ? "\uE70E" : "\uE70D";
     AutomationProperties.SetItemStatus(tab, open ? "Sezione aperta" : "Sezione chiusa");
     AutomationProperties.SetHelpText(tab, open ? "Premi per richiudere la sezione" : "Premi per mostrare i comandi");
@@ -226,15 +228,15 @@ namespace Feyora.GameBarWidget
   {
    var panel = new StackPanel { Spacing = 10 };
    var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-   header.Children.Add(new TextBlock { Text = icon, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 19, Foreground = Brush(195,245,255), VerticalAlignment = VerticalAlignment.Center });
-   header.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = Brush(230,235,241) });
+   header.Children.Add(new TextBlock { Text = icon, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 19, Foreground = Brush(216,239,73), VerticalAlignment = VerticalAlignment.Center });
+   header.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = Windows.UI.Text.FontWeights.SemiBold, Foreground = Brush(242,247,250) });
    panel.Children.Add(header);
-   ContentPanel.Children.Add(new Border { Background = Brush(22,24,27), BorderBrush = Brush(44,49,57), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(20), Padding = new Thickness(14), Child = panel });
+   ContentPanel.Children.Add(new Border { Background = (Brush)Resources["PanelAcrylic"], BorderBrush = Brush(15,54,55), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(20), Padding = new Thickness(14), Child = panel });
    return panel;
   }
   TextBlock Field(Panel parent, string key, string text = "", double size = 12)
   {
-   var field = new TextBlock { Text = text, FontSize = size, Foreground = Brush(174,183,194), TextWrapping = TextWrapping.Wrap };
+   var field = new TextBlock { Text = text, FontSize = size, Foreground = Brush(174,189,200), TextWrapping = TextWrapping.Wrap };
    fields[key] = field;
    parent.Children.Add(field);
    return field;
@@ -249,7 +251,7 @@ namespace Feyora.GameBarWidget
    Grid.SetColumn(caption, 1); row.Children.Add(caption);
    var button = new Button { Content = row, Tag = action, HorizontalContentAlignment = HorizontalAlignment.Stretch };
    AutomationProperties.SetName(button, label);
-   if (primary) { button.Background = Brush(195,245,255); button.Foreground = Brush(0,54,61); }
+   if (primary) { button.Background = Brush(216,239,73); button.Foreground = Brush(16,24,9); }
    button.Click += Action_Click;
    actions[action] = button;
    parent.Children.Add(button);
@@ -292,9 +294,9 @@ namespace Feyora.GameBarWidget
      string[] names = { "FPS", "1% LOW", "CPU", "GPU", "RAM", "VRAM" };
      for (int i = 0; i < names.Length; i++) {
       var tile = new StackPanel { Spacing = 4 };
-      tile.Children.Add(new TextBlock { Text = names[i], FontSize = 10, Foreground = Brush(174,183,194) });
-      var value = Field(tile, names[i], "N/D", 21); value.Foreground = Brush(195,245,255);
-      var border = new Border { Background = Brush(32,35,40), CornerRadius = new CornerRadius(14), Padding = new Thickness(12), Child = tile };
+      tile.Children.Add(new TextBlock { Text = names[i], FontSize = 10, Foreground = Brush(174,189,200) });
+      var value = Field(tile, names[i], "N/D", 21); value.Foreground = Brush(216,239,73);
+      var border = new Border { Background = (Brush)Resources["CardAcrylic"], CornerRadius = new CornerRadius(14), Padding = new Thickness(12), Child = tile };
       Grid.SetRow(border, i / 2); Grid.SetColumn(border, i % 2); metrics.Children.Add(border);
      }
      panel.Children.Add(metrics);
@@ -302,6 +304,8 @@ namespace Feyora.GameBarWidget
      panel = Card("Durante il gioco", "\uE7F4");
      Action(panel, "Mostra / nascondi OSD", "performance_osd", icons[2]);
      Field(panel, "osdStatus", "OSD disattivato");
+     Action(panel, "Sposta angolo OSD", "performance_osd_position", "\uE8B7");
+     Field(panel, "osdPosition", "Angolo: alto sinistra");
      Action(panel, "Installa PresentMon", "presentmon_install", "\uE896");
      Action(panel, "Gestione attività", "taskmgr", "\uE9D9");
      break;
@@ -376,6 +380,7 @@ namespace Feyora.GameBarWidget
    SetField("RAM", Memory(data, "ram_used", 1073741824)); SetField("VRAM", Memory(data, "vram_used_mb", 1024));
    SetField("performanceStatus", Text(data, "status", "Seleziona questa sezione per avviare i sensori."));
    SetField("osdStatus", Flag(model, "osd") ? "OSD attivo sopra il gioco" : "OSD disattivato");
+   SetField("osdPosition", "Angolo: " + Text(model, "osd_position", "alto sinistra"));
    var display = Object(model, "display");
    SetField("displayStatus", Number(display, "width").HasValue
     ? "Risoluzione attuale: " + Number(display, "width")?.ToString("0") + " × " + Number(display, "height")?.ToString("0")
@@ -393,7 +398,7 @@ namespace Feyora.GameBarWidget
      foreach (var key in actions.Keys) if (key.StartsWith("switch_window:") || key.StartsWith("magpie_mode:") || key.StartsWith("display_mode:")) expired.Add(key);
      foreach (var key in expired) actions.Remove(key);
      structure = signature; dynamicList.Children.Clear();
-     if (items.Count == 0) dynamicList.Children.Add(new TextBlock { Text = category == 0 ? "Nessuna finestra disponibile" : category == 1 ? "Installa o configura Magpie per vedere i modelli." : category == 6 ? "Il monitor non dichiara modalità 720p, 1080p o 4K utilizzabili." : "Nessun amico online al momento.", Foreground = Brush(174,183,194), TextWrapping = TextWrapping.Wrap });
+     if (items.Count == 0) dynamicList.Children.Add(new TextBlock { Text = category == 0 ? "Nessuna finestra disponibile" : category == 1 ? "Installa o configura Magpie per vedere i modelli." : category == 6 ? "Il monitor non dichiara modalità 720p, 1080p o 4K utilizzabili." : "Nessun amico online al momento.", Foreground = Brush(174,189,200), TextWrapping = TextWrapping.Wrap });
      for (int i = 0; i < items.Count; i++) {
       if (category == 0) {
        var item = items[i].GetObject(); Action(dynamicList, Text(item, "title"), "switch_window:" + Text(item, "id"), "\uE8A7");
@@ -407,9 +412,9 @@ namespace Feyora.GameBarWidget
       } else {
        var friend = items[i].GetObject();
        var row = new StackPanel { Spacing = 2 };
-       row.Children.Add(new TextBlock { Text = Text(friend, "name", "Amico Discord"), FontSize = 14, Foreground = Brush(230,235,241) });
-       row.Children.Add(new TextBlock { Text = Text(friend, "status", "Online").Replace("OnlinePlayingGame", "In gioco"), FontSize = 11, Foreground = Brush(195,245,255) });
-       dynamicList.Children.Add(new Border { Padding = new Thickness(12), Background = Brush(32,35,40), CornerRadius = new CornerRadius(12), Child = row });
+       row.Children.Add(new TextBlock { Text = Text(friend, "name", "Amico Discord"), FontSize = 14, Foreground = Brush(242,247,250) });
+       row.Children.Add(new TextBlock { Text = Text(friend, "status", "Online").Replace("OnlinePlayingGame", "In gioco"), FontSize = 11, Foreground = Brush(216,239,73) });
+       dynamicList.Children.Add(new Border { Padding = new Thickness(12), Background = (Brush)Resources["CardAcrylic"], CornerRadius = new CornerRadius(12), Child = row });
       }
      }
      if (focusedAction != null && actions.ContainsKey(focusedAction)) actions[focusedAction].Focus(FocusState.Keyboard);

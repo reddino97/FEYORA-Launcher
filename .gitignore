@@ -1,36 +1,51 @@
-.venv/
+# Dati personali dell'app: impostazioni, chiavi API, copertine
+/data/
+
+# Build e pacchetti
+/build/
+/dist/
+/installer_output/
+/redist/
+bin/
+obj/
+AppPackages/
+BundleArtifacts/
+*.AppImage
+
+# Python
 __pycache__/
 *.py[cod]
-build/
-dist/
-installer_output/
-redist/
-stitch_temp/
-gamebar_widget/bin/
-gamebar_widget/obj/
-gamebar_widget/AppPackages/
-/gamebar_fse/bin/
-/gamebar_fse/obj/
-/gamebar_fse/AppPackages/
-data/launcher_data.json
-*.log
+.venv/
+venv/
+
+# Node
+node_modules/
+
+# Cache di strumenti
+/graphify-out/
+.vs/
+*.user
+
+# Credenziali
 .env
 .env.*
 !.env.example
-.DS_Store
+*.pem
+*.key
+*.p12
+*.pfx
 
-# Discord Social SDK: keep the official package outside this checkout.
-# These guards also catch accidental local copies placed in the repository.
-/discord-social-sdk/
-/DiscordSocialSDK/
-/vendor/discord-social-sdk/
+# Supera il limite di 100 MB per file di GitHub: va conservato a parte
+/static/music/whales-dolphins.mp3
+
+# Discord Social SDK: i termini vietano di pubblicarlo
+DiscordSocialSdk*
 **/discord_social_sdk/
-**/discord_social_sdk/**
+**/discord-social-sdk/
 **/discord-social-sdk-*/
-**/DiscordSocialSDK*/
 **/discordpp.h
-**/discord_partner_sdk.dll
-**/discord_partner_sdk.lib
+**/discord_partner_sdk.*
+**/libdiscord_partner_sdk.so
 **/discord_social_sdk.dll
 **/discord_bridge.dll
 **/discord_bridge.lib
@@ -39,14 +54,8 @@ data/launcher_data.json
 **/discord_social_bridge.obj
 **/discord_social_enabled.flag
 
-# Local secrets and signing material
-*.pem
-*.key
-*.p12
-*.pfx
+# Altri segreti e file locali
 secrets.*
 credentials.*
-
-# Local performance sensor build outputs
-performance_sensors/bin/
-performance_sensors/obj/
+*.log
+.DS_Store

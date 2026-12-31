@@ -1,10 +1,14 @@
 import os
+import sys
 import io
 import tempfile
 import threading
 import time
 import unittest
 import asyncio
+import hashlib
+import json
+import shlex
 import zipfile
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import scanner
 import epic_account
+import gamescope_hud
 import server
 import store
 
@@ -38,6 +43,469 @@ class LauncherDiscoveryTests(unittest.TestCase):
             self.assertTrue(item["launch_exe"].lower().endswith(".exe"))
             self.assertTrue(item["launch_cmd"])
             self.assertIsNone(item["install_url"])
+
+
+class LinuxLaunchTests(unittest.TestCase):
+    def test_open_uri_uses_desktop_uri_handler_on_linux(self):
+        with patch.object(server.sys, "platform", "linux"), \
+             patch.object(server.subprocess, "Popen") as popen:
+            server._open_uri("steam://rungameid/42")
+
+        popen.assert_called_once_with(
+            ["xdg-open", "steam://rungameid/42"], close_fds=True)
+
+    def test_steam_game_launch_starts_client_silently(self):
+        game = {"id": "steam_42", "appid": "42", "category": "steam", "name": "Game"}
+        with patch.object(server.sys, "platform", "linux"), \
+             patch.object(scanner, "_detect_steam_exe", return_value="/usr/bin/steam"), \
+             patch.object(server, "cached_games", [game]), \
+             patch.object(server, "load_data", return_value={}), \
+             patch.object(server, "save_data"), \
+             patch.object(server.cache_manager, "set_game_mode"), \
+             patch.object(server.subprocess, "Popen") as popen:
+            with self.assertLogs(level="INFO") as captured:
+                result = server.launch_game({"id": "steam_42"})
+
+        self.assertEqual(result["status"], "launched")
+        popen.assert_called_once_with(
+            ["/usr/bin/steam", "-silent", "-applaunch", "42"], close_fds=True)
+        self.assertTrue(any("Steam launch:" in line and "appid=42" in line
+                            for line in captured.output))
+
+    def test_steam_game_launch_falls_back_when_client_command_is_missing(self):
+        game = {"id": "steam_42", "appid": "42", "category": "steam", "name": "Game"}
+        with patch.object(server.sys, "platform", "linux"), \
+             patch.object(scanner, "_detect_steam_exe", return_value=None), \
+             patch.object(server, "cached_games", [game]), \
+             patch.object(server, "load_data", return_value={}), \
+             patch.object(server, "save_data"), \
+             patch.object(server.cache_manager, "set_game_mode"), \
+             patch.object(server, "_open_uri") as open_uri:
+            result = server.launch_game({"id": "steam_42"})
+
+        self.assertEqual(result["status"], "launched")
+        open_uri.assert_called_once_with("steam://rungameid/42")
+
+    def test_gamescope_launch_injects_renderer_into_game_process(self):
+        with tempfile.TemporaryDirectory() as layer_dir:
+            for name in (
+                "libfeyora_gamescope_hud.so",
+                "libfeyora_gamescope_glx.so",
+                "VK_LAYER_FEYORA_gamescope_hud.json",
+            ):
+                open(os.path.join(layer_dir, name), "w", encoding="utf-8").close()
+            with patch.dict(os.environ, {
+                "FEYORA_GAMESCOPE_LAYER_DIR": layer_dir,
+                "XDG_RUNTIME_DIR": layer_dir,
+            }, clear=True), patch.object(
+                server.shutil, "which", return_value="/usr/bin/gamescope"
+            ):
+                command, environment = server._gamescope_game_command(["game-bin"])
+
+        self.assertEqual(command[:5], [
+            "/usr/bin/gamescope", "--backend", "wayland", "-f", "--",
+        ])
+        self.assertEqual(command[5], "env")
+        self.assertIn("WAYLAND_DISPLAY=", command)
+        self.assertIn(f"VK_ADD_LAYER_PATH={layer_dir}", command)
+        self.assertIn(
+            "VK_INSTANCE_LAYERS=VK_LAYER_FEYORA_gamescope_hud", command)
+        self.assertIn(
+            f"LD_PRELOAD={os.path.join(layer_dir, 'libfeyora_gamescope_glx.so')}",
+            command,
+        )
+        self.assertEqual(command[-1], "game-bin")
+        self.assertNotIn("VK_INSTANCE_LAYERS", environment)
+        self.assertNotIn("VK_ADD_LAYER_PATH", environment)
+        self.assertEqual(environment["FEYORA_GAMESCOPE_SESSION"], "1")
+
+    def test_gamescope_uses_the_primary_monitor_not_the_whole_desktop(self):
+        two_monitors = (
+            "Screen 0: minimum 16 x 16, current 4480 x 1440, maximum 32767 x 32767\n"
+            "HDMI-1 connected 1920x1080+0+0 (normal left inverted) 340mm x 190mm\n"
+            "DP-2 disconnected (normal left inverted)\n"
+            "DP-3 connected primary 2560x1440+1920+0 (normal left inverted) 600mm x 340mm\n"
+        )
+        cases = (
+            (two_monitors, ["-w", "2560", "-h", "1440"]),
+            (two_monitors.replace("primary ", ""), ["-w", "1920", "-h", "1080"]),
+            ("", []),
+        )
+        for output, expected in cases:
+            with self.subTest(expected=expected), patch.object(
+                    server.subprocess, "run", return_value=MagicMock(stdout=output)):
+                self.assertEqual(server._gamescope_resolution_arguments(), expected)
+        with patch.object(server.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertEqual(server._gamescope_resolution_arguments(), [])
+
+    def test_session_launch_does_not_nest_gamescope_or_inject_code(self):
+        with patch.dict(os.environ, {"FEYORA_GAMESCOPE_SESSION": "1",
+                                     "FEYORA_GAMESCOPE_HUD_LAYER": "0"}):
+            self.assertEqual(server._gamescope_game_command(["game-bin"]), (["game-bin"], None))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "script Linux")
+    def test_gamescope_script_uses_the_primary_monitor(self):
+        root = os.path.dirname(os.path.abspath(server.__file__))
+        with tempfile.TemporaryDirectory() as folder:
+            def script(name, body):
+                path = os.path.join(folder, name)
+                with open(path, "w", encoding="utf-8") as file:
+                    file.write("#!/bin/sh\n" + body)
+                os.chmod(path, 0o755)
+
+            script("xrandr", "cat <<'END'\n"
+                   "Screen 0: minimum 16 x 16, current 4480 x 1440, maximum 32767 x 32767\n"
+                   "HDMI-1 connected 1920x1080+0+0 (normal) 340mm x 190mm\n"
+                   "DP-3 connected primary 2560x1440+1920+0 (normal) 600mm x 340mm\nEND\n")
+            script("gamescope", 'echo "ARGS $*"\n')
+            result = server.subprocess.run(
+                ["bash", os.path.join(root, "run-gamescope.sh")],
+                env={"PATH": folder + os.pathsep + os.environ["PATH"],
+                     "XDG_RUNTIME_DIR": folder},
+                capture_output=True, text=True, check=True)
+        self.assertNotIn("LD_PRELOAD", result.stdout)
+        self.assertIn("-f -w 2560 -h 1440 -- env WAYLAND_DISPLAY= ", result.stdout)
+
+    def test_system_volume_reads_and_changes_the_default_output(self):
+        calls = []
+
+        def fake_run(command, **_options):
+            calls.append(command[1:])
+            return MagicMock(returncode=0, stdout="Volume: 0.45 [MUTED]\n")
+
+        with patch.object(server.subprocess, "run", side_effect=fake_run):
+            self.assertEqual(server.get_system_volume(), {"volume": 45, "muted": True})
+            server.change_system_volume({"action": "up"})
+            with self.assertRaises(server.HTTPException) as invalid:
+                server.change_system_volume({"action": "rm"})
+        self.assertIn(["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"], calls)
+        self.assertEqual(invalid.exception.status_code, 400)
+        with patch.object(server.subprocess, "run", side_effect=FileNotFoundError):
+            with self.assertRaises(server.HTTPException) as missing:
+                server.get_system_volume()
+        self.assertEqual(missing.exception.status_code, 503)
+
+    def test_launch_does_not_invent_playtime(self):
+        game = {"id": "steam_42", "appid": "42", "category": "steam", "name": "Game"}
+        state = {"playtime": {"steam_42": 2.5}}
+        with patch.object(server.sys, "platform", "linux"), \
+             patch.object(scanner, "_detect_steam_exe", return_value="/usr/bin/steam"), \
+             patch.object(server, "cached_games", [game]), \
+             patch.object(server, "load_data", return_value=state), \
+             patch.object(server, "save_data"), \
+             patch.object(server.cache_manager, "set_game_mode"), \
+             patch.object(server.subprocess, "Popen"), \
+             patch.object(server.playtime_tracker, "track") as track:
+            server.launch_game({"id": "steam_42"})
+            self.assertEqual(state["playtime"], {"steam_42": 2.5})
+            track.call_args.args[1](1800)
+        self.assertEqual(state["playtime"], {"steam_42": 3.0})
+
+    def test_running_external_steam_launches_with_visible_hud_warning(self):
+        game = {"id": "steam_42", "appid": "42", "category": "steam", "name": "Game"}
+        state = {"settings": {"hud_enabled": True}}
+        wrapped_command = ["/usr/bin/gamescope", "--", "steam", "-applaunch", "42"]
+        wrapped_environment = {"FEYORA_GAMESCOPE_SESSION": "1"}
+        with patch.object(server.sys, "platform", "linux"), \
+             patch.object(scanner, "_detect_steam_exe", return_value="/usr/bin/steam"), \
+             patch.object(server, "cached_games", [game]), \
+             patch.object(server, "load_data", return_value=state), \
+             patch.object(server, "save_data"), \
+             patch.object(server.cache_manager, "set_game_mode"), \
+             patch.object(server, "_gamescope_game_command",
+                          return_value=(wrapped_command, wrapped_environment)), \
+             patch.object(server, "_steam_is_running_outside_gamescope",
+                          return_value=True), \
+             patch.object(server.subprocess, "Popen") as popen:
+            result = server.launch_game({"id": "steam_42"})
+
+        self.assertEqual(result["status"], "launched")
+        self.assertIn("overlay FEYORA potrebbe non essere visibile",
+                      result["hud_warning"])
+        popen.assert_called_once_with(
+            wrapped_command, close_fds=True, env=wrapped_environment)
+
+    def test_epic_game_launch_uses_launcher_uri(self):
+        game = {
+            "id": "epic_namespace:item:artifact",
+            "app_name": "namespace:item:artifact",
+            "category": "epic",
+            "name": "Game",
+        }
+        with patch.object(server, "cached_games", [game]), \
+             patch.object(server, "load_data", return_value={}), \
+             patch.object(server, "save_data"), \
+             patch.object(server.cache_manager, "set_game_mode"), \
+             patch.object(server, "_open_uri") as open_uri:
+            result = server.launch_game({"id": game["id"]})
+
+        self.assertEqual(result["status"], "launched")
+        open_uri.assert_called_once_with(
+            "com.epicgames.launcher://apps/namespace%3Aitem%3Aartifact?action=launch&silent=true")
+
+
+    def test_epic_v2_installations_are_read_from_xdg_data_home(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            game_dir = os.path.join(temp_dir, "games", "sample")
+            os.makedirs(game_dir)
+            installations_dir = os.path.join(temp_dir, "com.epicgames.eglv2")
+            os.makedirs(installations_dir)
+            record = {
+                "installationId": "install-1",
+                "complete": True,
+                "dir": game_dir,
+                "namespace": "namespace",
+                "itemId": "item",
+                "artifactId": "artifact",
+                "displayName": "Sample Game",
+            }
+            installations_file = os.path.join(installations_dir, "installations.jsonl")
+            with open(installations_file, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(record) + "\n")
+
+            with patch.object(scanner.sys, "platform", "linux"), \
+                 patch.dict(os.environ, {"XDG_DATA_HOME": temp_dir}):
+                detected_file = scanner._epic_v2_installations_file()
+                games = scanner.scan_epic_games()
+
+        self.assertEqual(detected_file, installations_file)
+        self.assertIn(("Sample Game", "epic_namespace:item:artifact"),
+                      [(game["name"], game["id"]) for game in games])
+
+    def test_epic_launcher_is_detected_from_linux_path(self):
+        with patch.object(scanner.sys, "platform", "linux"), \
+             patch.object(scanner.shutil, "which", return_value="/usr/bin/epic-games-launcher") as which:
+            result = scanner._detect_epic_exe()
+
+        self.assertEqual(result, "/usr/bin/epic-games-launcher")
+        which.assert_called_once_with("epic-games-launcher")
+
+    def _create_nexus_profile(self, data_home):
+        profile = os.path.join(data_home, "nexus", "profile")
+        shortcut_dir = os.path.join(profile, "shortcuts")
+        library = os.path.join(data_home, "nexus-library")
+        install_dir = os.path.join(library, "Sample-Game")
+        os.makedirs(shortcut_dir)
+        os.makedirs(install_dir)
+
+        launcher = os.path.join(data_home, "Nexus Launcher.AppImage")
+        with open(launcher, "w", encoding="utf-8") as stream:
+            stream.write("AppImage test fixture")
+        os.chmod(launcher, 0o755)
+
+        profile_id = hashlib.sha256(os.fsencode(os.path.realpath(profile))).hexdigest()[:12]
+        launch_script = os.path.join(shortcut_dir, "launch-game")
+        with open(launch_script, "w", encoding="utf-8") as stream:
+            stream.write(
+                "#!/bin/sh\n"
+                f"# X-Nexus-Profile={profile_id}\n"
+                "unset APPIMAGE APPDIR\n"
+                f"export XDG_DATA_HOME={shlex.quote(data_home)}\n"
+                f"export NEXUS_LAUNCHER_BINARY={shlex.quote(launcher)}\n"
+                f"exec {shlex.quote(launcher)} --profile {shlex.quote(profile)} "
+                "--launch-game \"$@\"\n"
+            )
+        os.chmod(launch_script, 0o755)
+
+        receipt = {
+            "schema": 5,
+            "state": "complete",
+            "title": "Sample Game",
+            "directoryName": "Sample-Game",
+            "library": {"path": library},
+        }
+        receipt_path = os.path.join(profile, "rust-install-game-123.json")
+        with open(receipt_path, "w", encoding="utf-8") as stream:
+            json.dump(receipt, stream)
+        return profile, launch_script
+
+    def test_nexus_receipts_are_scanned_and_launched_via_managed_script(self):
+        with tempfile.TemporaryDirectory() as data_home:
+            profile, launch_script = self._create_nexus_profile(data_home)
+            with patch.object(scanner.sys, "platform", "linux"), \
+                 patch.dict(os.environ, {"XDG_DATA_HOME": data_home}):
+                games = scanner.scan_nexus_games()
+
+                self.assertEqual(len(games), 1)
+                game = games[0]
+                self.assertEqual(game["id"], "nexus_game-123")
+                self.assertEqual(game["name"], "Sample Game")
+                self.assertEqual(game["nexus_profile"], os.path.realpath(profile))
+
+                with patch.object(server, "cached_games", [game]), \
+                     patch.object(server, "load_data", return_value={}), \
+                     patch.object(server, "save_data"), \
+                     patch.object(server.cache_manager, "set_game_mode"), \
+                     patch.object(server.subprocess, "Popen") as popen:
+                    result = server.launch_game({"id": game["id"]})
+
+        self.assertEqual(result["status"], "launched")
+        popen.assert_called_once_with([launch_script, "game-123"], close_fds=True)
+
+    def test_nexus_games_survive_a_moved_launcher(self):
+        """Da AppImage a pacchetto lo script di Nexus punta a un file che non c'e' piu'."""
+        with tempfile.TemporaryDirectory() as data_home:
+            profile, _script = self._create_nexus_profile(data_home)
+            os.remove(os.path.join(data_home, "Nexus Launcher.AppImage"))
+            packaged = "/usr/bin/nexus-launcher"
+            with patch.object(scanner.sys, "platform", "linux"), \
+                 patch.dict(os.environ, {"XDG_DATA_HOME": data_home}):
+                with patch.object(scanner.host, "which", return_value=None):
+                    self.assertEqual(scanner.scan_nexus_games(), [])
+
+                    # Senza pacchetto vale la voce di menu creata dall'AppImage.
+                    moved = os.path.join(data_home, "Nexus nuovo.AppImage")
+                    with open(moved, "w", encoding="utf-8") as stream:
+                        stream.write("AppImage test fixture")
+                    os.chmod(moved, 0o755)
+                    os.makedirs(os.path.join(data_home, "applications"))
+                    entry = os.path.join(data_home, "applications", "org.xodusgaming.nexus.desktop")
+                    with open(entry, "w", encoding="utf-8") as stream:
+                        stream.write(f'[Desktop Entry]\nExec="{moved}"\n')
+                    self.assertEqual(server._nexus_game_command(scanner.scan_nexus_games()[0])[0], moved)
+
+                with patch.object(scanner.host, "which", return_value=packaged):
+                    game = scanner.scan_nexus_games()[0]
+                    self.assertEqual(server._nexus_game_command(game), [
+                        packaged, "--profile", os.path.realpath(profile),
+                        "--launch-game", "game-123"])
+
+    def test_home_music_widget_uses_the_open_linux_player(self):
+        import asyncio
+        import gamescope_media
+        track = {"bus": "b", "key": "s", "name": "Spotify", "dedicated": True, "playing": True,
+                 "title": "Sun", "artist": "A", "art": "", "position": 3.0, "length": 9.0}
+        browser = {**track, "name": "Chrome", "dedicated": False}
+        with patch.object(server.sys, "platform", "linux"), \
+             patch.object(server, "_linux_players", None), \
+             patch.object(gamescope_media.MediaPlayers, "open_players",
+                          return_value=[browser, track]) as players, \
+             patch.object(gamescope_media, "_bus_call") as call:
+            state = asyncio.run(server.get_media())
+            self.assertEqual((state["active"], state["app"], state["title"], state["has_thumb"]),
+                             (True, "Spotify", "Sun", False))
+            self.assertEqual(asyncio.run(server.media_control({"cmd": "toggle"})), {"ok": True})
+            self.assertEqual(call.call_args.args[-1], "PlayPause")
+            players.return_value = [browser]
+            self.assertEqual(asyncio.run(server.get_media()), {"available": True, "active": False})
+            self.assertEqual(asyncio.run(server.media_control({"cmd": "next"})), {"ok": False})
+
+    def test_microsoft_catalog_answers(self):
+        self.assertEqual(server.store._ms_ids_from_suggest(
+            {"Results": [{"Products": [{"ProductId": "A"}, {}]}, {"Products": [{"ProductId": "B"}]}]}, 5),
+            ["A", "B"])
+        self.assertIsNone(server.store._ms_ids_from_suggest({"x": 1}, 5))
+        options = server.store.make_opts({})
+        with patch.object(server.store, "_get", return_value=[{"siglId": "x"}, {"id": "A"}, {"id": "B"}]), \
+             patch.object(server.store, "ms_products") as products:
+            server.store.ms_new(options, 1)
+        products.assert_called_once_with(["A"], options)
+
+    def test_nexus_copies_details_and_artwork(self):
+        with tempfile.TemporaryDirectory() as data_home:
+            profile, _script = self._create_nexus_profile(data_home)
+            library = os.path.join(data_home, "nexus-library")
+            os.makedirs(os.path.join(library, "Sample-Game-2"))
+            with open(os.path.join(profile, "rust-install-game-456.json"), "w", encoding="utf-8") as stream:
+                json.dump({"schema": 5, "state": "complete", "title": "Sample Game", "bytes": 42,
+                           "base": "9NBLGGH2JHXJ", "offer": "9NXP44L49SHJ",
+                           "directoryName": "Sample-Game-2", "library": {"path": library}}, stream)
+            with open(os.path.join(profile, "launcher-state.json"), "w", encoding="utf-8") as stream:
+                json.dump({"gamePreferences": {"game-456": {"lastPlayed": "2026-12-28T15:29:03.725Z"},
+                                               "game-123": {"lastPlayed": None}}}, stream)
+            with patch.object(scanner.sys, "platform", "linux"), \
+                 patch.dict(os.environ, {"XDG_DATA_HOME": data_home}):
+                games = scanner.scan_nexus_games()
+        self.assertEqual([game["name"] for game in games], ["Sample Game", "Sample Game (2)"])
+        self.assertEqual([game["size_bytes"] for game in games], [0, 42])
+        self.assertEqual([int(game["last_played"]) for game in games], [0, 1798471743])
+
+        saved = {}
+        catalog = {"9NBLGGH2JHXJ": {"cover": "https://example.test/c.png", "background": None},
+                   "9NXP44L49SHJ": {"cover": "https://example.test/x.png",
+                                    "background": "https://example.test/b.png"}}
+        with patch.object(server, "cached_games", games), \
+             patch.object(server, "load_data", return_value={}), \
+             patch.object(server.cache_manager, "get", side_effect=lambda _c, key: saved.get(key)), \
+             patch.object(server.cache_manager, "put",
+                          side_effect=lambda _c, key, value, **_o: saved.update({key: value})), \
+             patch.object(server.store, "ms_artwork", return_value=catalog) as download:
+            first = server.games_art()
+            self.assertEqual(server.games_art(), first)
+        download.assert_called_once()
+        self.assertEqual(first["games"]["nexus_game-456"], {
+            "cover": "https://example.test/c.png", "background": "https://example.test/b.png"})
+        self.assertEqual(first["games"]["nexus_game-123"], {"cover": None, "background": None})
+
+
+class GamescopeHudTests(unittest.TestCase):
+    def test_guide_button_opens_and_closes_hud(self):
+        self.assertEqual(gamescope_hud.decode_controller_event(
+            gamescope_hud.EV_KEY, gamescope_hud.BTN_MODE, 1), "toggle")
+        self.assertIsNone(gamescope_hud.decode_controller_event(
+            gamescope_hud.EV_KEY, gamescope_hud.BTN_MODE, 0))
+
+    def test_controller_navigation_ignores_unrelated_keys(self):
+        self.assertEqual(gamescope_hud.decode_controller_event(
+            gamescope_hud.EV_KEY, gamescope_hud.BTN_DPAD_DOWN, 1), "next")
+        self.assertEqual(gamescope_hud.decode_controller_event(
+            gamescope_hud.EV_KEY, gamescope_hud.BTN_SOUTH, 1), "confirm")
+        self.assertIsNone(gamescope_hud.decode_controller_event(
+            gamescope_hud.EV_KEY, 30, 1))
+
+    def test_linux_hud_requires_a_desktop_runtime_directory(self):
+        manager = gamescope_hud.GamescopeHudManager()
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}):
+            with self.assertRaisesRegex(RuntimeError, "XDG_RUNTIME_DIR"):
+                manager.start()
+
+    def test_shared_hud_state_round_trips_visibility_and_selection(self):
+        with tempfile.TemporaryDirectory() as runtime_dir:
+            state_path = os.path.join(runtime_dir, "hud-state")
+            writer = gamescope_hud._SharedHudState(state_path, create=True)
+            reader = gamescope_hud._SharedHudState(state_path)
+            try:
+                writer.update(visible=True, selected=2)
+                self.assertEqual(reader.read(), (True, 2))
+                writer.update(visible=False)
+                self.assertEqual(reader.read(), (False, 2))
+            finally:
+                reader.close()
+                writer.close()
+
+    def test_hud_host_shares_state_with_gamescope_layer(self):
+        manager = gamescope_hud.GamescopeHudManager()
+        process = MagicMock()
+        process.pid = 1234
+        process.poll.return_value = None
+        child_environment = {}
+
+        def start_process(_command, env, close_fds, pass_fds, **_pipe):
+            child_environment.update(env)
+            os.write(pass_fds[0], b"ready")
+            return process
+
+        with tempfile.TemporaryDirectory() as runtime_dir:
+            state_path = os.path.join(runtime_dir, "hud-state")
+            with patch.dict(os.environ, {
+                "FEYORA_GAMESCOPE_SESSION": "1",
+                "FEYORA_HUD_STATE_PATH": state_path,
+                "XDG_RUNTIME_DIR": runtime_dir,
+                "DISPLAY": ":2",
+                "WAYLAND_DISPLAY": "wayland-0",
+            }), patch.object(
+                gamescope_hud.subprocess, "Popen", side_effect=start_process
+            ):
+                manager.start()
+                self.assertEqual(child_environment["FEYORA_HUD_STATE_PATH"], state_path)
+                self.assertEqual(child_environment["WAYLAND_DISPLAY"], "wayland-0")
+                manager.stop()
+
+            state = gamescope_hud._SharedHudState(state_path)
+            try:
+                self.assertEqual(state.read(), (False, 0))
+            finally:
+                state.close()
 
 
 class StoreCacheTests(unittest.TestCase):
@@ -83,6 +551,13 @@ class DataPersistenceTests(unittest.TestCase):
 
 
 class SteamOwnedLibraryTests(unittest.TestCase):
+    def setUp(self):
+        # Qui i pacchetti degli emulatori sono quelli Windows, su qualunque sistema
+        # girino i test; quelli Linux stanno in test_emulators_linux.py.
+        windows = patch.object(server, "LINUX_EMULATORS", False)
+        windows.start()
+        self.addCleanup(windows.stop)
+
     def test_qr_origin_check_allows_same_local_origin_variants_only(self):
         pair = {"base_url": "http://192.168.1.20:54321", "token": "token"}
 
@@ -189,7 +664,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
                 "expires": time.time() + 60, "token": "test-token"}
         with patch.object(server, "_steam_pair_is_current", return_value=pair), \
              patch.object(server.epic_account, "is_connected", return_value=False):
-            page = server._steam_connect_page("test-token")
+            page = server._feyora_helper_page("test-token")
 
         self.assertIn('action="/save-key/test-token"', page)
         self.assertIn('name="key" type="password"', page)
@@ -200,17 +675,20 @@ class SteamOwnedLibraryTests(unittest.TestCase):
                 "existing_accounts": {"steam": False}, "expires": time.time() + 60,
                 "token": "test-token"}
         with patch.object(server, "_steam_pair_is_current", return_value=pair), \
+             patch.object(server.epic_local, "available", return_value=False), \
+             patch.object(server.xbox_library, "available", return_value=False), \
+             patch.object(server.scanner, "nexus_launcher", return_value="nexus-launcher"), \
+             patch.object(server, "_remote_available", return_value=True), \
              patch.object(server.epic_account, "is_connected", return_value=False):
-            page = server._steam_connect_page("test-token")
+            page = server._feyora_helper_page("test-token")
 
         self.assertIn("FEYORA Helper", page)
         self.assertIn("Connesso a FEYORA", page)
         self.assertIn('action="/epic/start/test-token"', page)
         self.assertIn("Collega Epic Games", page)
-        self.assertIn("Connetti a Xbox", page)
-        self.assertIn("disabled", page)
+        self.assertIn("installati con l’app Xbox" if sys.platform == "win32"
+                      else "Apri Nexus sul PC", page)
         self.assertIn("File di sistema per gli emulatori", page)
-        self.assertIn("/emu/upload/test-token?", page)
         self.assertIn("rpcs3_firmware", page)
         self.assertIn("Telecomando PC", page)
         self.assertIn("Attiva telecomando", page)
@@ -276,16 +754,17 @@ class SteamOwnedLibraryTests(unittest.TestCase):
                 nand.write(b"nand backup")
             with patch.object(server.paths, "EMULATORS_DIR", temp_dir):
                 statuses = server._helper_system_file_statuses()
-                page = server._helper_system_files_panel("test-token")
+                pair = {"expires": time.time() + 60, "token": "test-token"}
+                with patch.object(server, "_steam_pair_is_current", return_value=pair):
+                    page = server._feyora_helper_page("test-token")
 
         self.assertEqual(statuses["rpcs3_firmware"]["state"], "manual")
         self.assertIn("File → Install Firmware", statuses["rpcs3_firmware"]["detail"])
         self.assertEqual(statuses["dolphin_nand"]["state"], "manual")
         self.assertIn("Importa backup NAND BootMii", statuses["dolphin_nand"]["detail"])
         self.assertEqual(statuses["duckstation_bios"]["state"], "missing")
-        self.assertIn('data-system-file-state="rpcs3_firmware"', page)
-        self.assertIn('value="retroarch_bios"', page)
-        self.assertIn("updateEmuSystemFileStatuses", page)
+        self.assertIn('data-file-state="rpcs3_firmware">Manca un passaggio', page)
+        self.assertIn('data-send="retroarch_bios"', page)
 
     def test_retroarch_system_files_are_placed_in_standard_system_folder(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -397,7 +876,8 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertNotIn("steam_web_api_key", settings)
         self.assertTrue(settings["steam_library_enabled"])
 
-    def test_epic_library_excludes_installed_games(self):
+    @patch.object(scanner, "epic_owned_games", return_value=None)
+    def test_epic_library_excludes_installed_games(self, _local):
         with patch.object(server.epic_account, "get_owned_games", return_value=[
             {"appid": "installed"}, {"appid": "not-installed"}
         ]), patch.object(scanner, "scan_epic_games", return_value=[{"id": "epic_installed"}]):
@@ -406,7 +886,8 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         self.assertEqual([game["appid"] for game in result["games"]], ["not-installed"])
         self.assertEqual(result["owned_total"], 2)
 
-    def test_epic_install_only_opens_owned_game(self):
+    @patch.object(scanner, "epic_owned_games", return_value=None)
+    def test_epic_install_only_opens_owned_game(self, _local):
         owned = [{"appid": "GameName"}]
         with patch.object(server.epic_account, "get_owned_games", return_value=owned), \
              patch.object(scanner, "_detect_epic_exe", return_value=r"C:\Epic\EpicGamesLauncher.exe"), \
@@ -417,7 +898,8 @@ class SteamOwnedLibraryTests(unittest.TestCase):
         open_uri.assert_called_once_with(
             "com.epicgames.launcher://apps/GameName?action=install")
 
-    def test_epic_install_rejects_unowned_game(self):
+    @patch.object(scanner, "epic_owned_games", return_value=None)
+    def test_epic_install_rejects_unowned_game(self, _local):
         with patch.object(server.epic_account, "get_owned_games", return_value=[]), \
              patch.object(server, "_open_uri") as open_uri:
             with self.assertRaises(server.HTTPException) as raised:
@@ -447,8 +929,9 @@ class SteamOwnedLibraryTests(unittest.TestCase):
     def test_install_only_opens_owned_steam_app(self):
         with patch.object(server, "_steam_owned_games", return_value=[{"appid": 42}]), \
              patch.object(scanner, "_detect_steam_exe", return_value=r"C:\Steam\steam.exe"), \
+             patch.object(server.installs, "forget"), \
              patch.object(server, "_open_uri") as open_uri:
-            result = server.steam_library_install({"appid": "42"})
+            result = server.steam_library_install({"appid": "42", "window": True})
 
         self.assertTrue(result["ok"])
         open_uri.assert_called_once_with("steam://install/42")
@@ -542,6 +1025,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             exe = os.path.join(folder, "eden.exe")
             data = {"settings": {"emulation": {"switch": {"games_dir": folder}}}}
             with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "save_data"), \
                  patch.object(server, "_emulator_paths", return_value=(folder, exe)), \
                  patch.object(server.subprocess, "Popen") as launch:
                 library = server.emulator_games("switch")
@@ -559,6 +1043,17 @@ class SteamOwnedLibraryTests(unittest.TestCase):
 
         self.assertEqual(package["url"], response.text.split('href="')[1].split('"')[0])
         self.assertEqual(package["format"], "zip")
+
+    def test_rpcs3_installer_asks_for_the_latest_build(self):
+        name = "rpcs3-v0.0.44-20795-f39f6671_win64_msvc.7z"
+        url = f"https://github.com/RPCS3/rpcs3-binaries-win/releases/download/build-1/{name}"
+        response = MagicMock()
+        response.json.return_value = {"assets": [
+            {"name": name, "browser_download_url": url, "digest": "sha256:" + "a" * 64, "size": 1}]}
+        with patch.object(server.requests, "get", return_value=response) as get:
+            package = server._resolve_emulator_package("rpcs3")
+        self.assertTrue(get.call_args.args[0].endswith("/releases/latest"))
+        self.assertEqual(package["url"], url)
 
     def test_emu_all_games_combines_platform_libraries_in_one_sorted_collection(self):
         fixtures = [
@@ -673,6 +1168,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             exe = os.path.join(folder, "duckstation.exe")
             data = {"settings": {"emulation": {"ps1": {"games_dir": games_dir}}}}
             with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "save_data"), \
                  patch.object(server, "_duckstation_paths", return_value=(folder, exe)), \
                  patch.object(server.subprocess, "Popen") as launch:
                 result = server.emulator_launch({"path": game_path})
@@ -689,6 +1185,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
             exe = os.path.join(folder, "pcsx2-qt.exe")
             data = {"settings": {"emulation": {"ps2": {"games_dir": folder}}}}
             with patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "save_data"), \
                  patch.object(server, "_emulator_paths", return_value=(folder, exe)), \
                  patch.object(server.subprocess, "Popen") as launch:
                 server.emulator_launch({"path": game_path, "platform": "ps2"})
@@ -723,7 +1220,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
                 "games_dir": games_dir, "core": core_name,
             }}}}
             with patch.object(server.paths, "EMULATORS_DIR", temp_dir), \
-                 patch.object(server, "load_data", return_value=data), \
+                 patch.object(server, "load_data", return_value=data), patch.object(server, "save_data"), \
                  patch.object(server.subprocess, "Popen") as launch:
                 status = server.emulator_status("retroarch")
                 library = server.emulator_games("retroarch")

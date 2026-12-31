@@ -1,23 +1,33 @@
 <!DOCTYPE html>
-<html class="dark" lang="it">
+<html class="dark home-entry-pending boot-preload" lang="it">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FEYORA Launcher - Obsidian Kinetic</title>
+<title>FEYORA Launcher</title>
 <link rel="icon" type="image/x-icon" href="/static/icon.ico">
 <link rel="icon" type="image/png" href="/static/icon.png">
 <link rel="stylesheet" href="/static/fonts/fonts.css">
-<link rel="stylesheet" href="/static/app.css">
-<link rel="stylesheet" href="/static/launcher-fixes.css">
-<link rel="stylesheet" href="/static/download-progress.css">
-<link rel="stylesheet" href="/static/first-run.css">
+<style>@import url("/static/app.css?v=2") layer(tailwind);</style>
+<link rel="stylesheet" href="/static/themes.css?v=1">
+<link rel="stylesheet" href="/static/launcher-fixes.css?v=2">
+<link rel="stylesheet" href="/static/download-progress.css?v=beta-1">
+<link rel="stylesheet" href="/static/first-run.css?v=beta-1">
+<link rel="stylesheet" href="/static/feyora-theme.css?v=3">
+<link rel="stylesheet" href="/static/emu-manager-theme.css?v=beta-1">
+<link rel="stylesheet" href="/static/motion.css?v=beta-1">
+<link rel="stylesheet" href="/static/settings.css?v=beta-1">
+<link rel="stylesheet" href="/static/keyboard.css?v=2">
+<link rel="stylesheet" href="/static/library-tools.css?v=2">
+<link rel="stylesheet" href="/static/store.css?v=beta-1">
+<link rel="stylesheet" href="/static/artwork.css?v=beta-1">
+<link rel="stylesheet" href="/static/beta.css?v=1">
 </head>
 <body class="font-body-md text-body-md text-on-surface select-none antialiased min-h-screen flex flex-col justify-between overflow-x-hidden">
 <div id="app" class="relative min-h-screen flex flex-col justify-between overflow-hidden">
 
   <div id="boot-screen" class="boot-screen" aria-hidden="true">
     <div class="boot-glow boot-glow-a"></div><div class="boot-glow boot-glow-b"></div>
-    <div class="boot-brand"><img src="/static/icon.png" alt=""><span>FEYORA</span></div>
+    <div class="boot-brand"><img src="/static/logo-128.png" srcset="/static/logo-128.png 1x, /static/logo-192.png 1.5x, /static/logo-256.png 2x" alt=""><span>FEYORA</span></div>
     <p class="boot-tagline">Gaming. Should be easy</p>
     <div class="boot-loader" aria-label="Caricamento"><i></i><i></i><i></i></div>
   </div>
@@ -59,24 +69,26 @@
       </div>
 
       <div class="col-span-6 flex items-center justify-center gap-space-sm">
-        <span class="px-space-sm py-space-xs rounded-full bg-surface-container-low font-label-lg text-label-lg text-primary tracking-wider select-none shrink-0">L1</span>
+        <span class="px-space-sm py-space-xs rounded-full bg-surface-container-low font-label-lg text-label-lg text-primary tracking-wider select-none shrink-0" data-pad="LB">LB</span>
         <nav id="cats-nav" class="flex items-center gap-space-xs bg-surface-container-low p-1.5 rounded-full backdrop-blur-xl"></nav>
-        <span class="px-space-sm py-space-xs rounded-full bg-surface-container-low font-label-lg text-label-lg text-primary tracking-wider select-none shrink-0">R1</span>
+        <span class="px-space-sm py-space-xs rounded-full bg-surface-container-low font-label-lg text-label-lg text-primary tracking-wider select-none shrink-0" data-pad="RB">RB</span>
       </div>
 
-      <div class="col-span-3 flex items-center justify-end gap-space-md">
-        <div class="flex items-center gap-space-sm px-space-md py-1.5 rounded-full bg-surface-container-low shadow-md">
-          <span id="net-ic" class="material-symbols-outlined text-[18px] text-primary" title="Rete" data-i18n-title="tip.net">wifi</span>
+      <div class="col-span-3 flex items-center justify-end gap-space-md header-status-area">
+        <div class="header-status-cluster">
+          <div id="net-pill" class="header-indicator" role="img" aria-label="Rete"><span id="net-ic" class="material-symbols-outlined" aria-hidden="true">language</span><span id="net-label" class="header-status-label">Rete</span></div>
           <div id="gp-pill" class="flex items-center gap-1 text-on-surface-variant" title="Controller" data-i18n-title="tip.pad">
-            <span class="material-symbols-outlined text-[18px] text-primary/80">sports_esports</span>
-            <span id="gp-name" class="font-label-md text-label-md hidden xl:inline">Gamepad</span>
+            <span id="gp-icons" class="gp-icons" aria-hidden="true"></span>
           </div>
-          <div class="flex items-center gap-1 pl-1 border-l border-outline-variant/25">
+          <div class="header-quick-actions">
             <button id="fsbtn" class="w-7 h-7 rounded-full flex items-center justify-center text-on-surface cursor-pointer" title="Schermo intero [F11]" data-i18n-title="tip.fullscreen">
               <span class="material-symbols-outlined text-[18px]">fullscreen</span>
             </button>
-            <button id="setbtn" class="w-7 h-7 rounded-full flex items-center justify-center text-primary cursor-pointer" title="Impostazioni [Start]" data-i18n-title="tip.settings">
-              <span class="material-symbols-outlined text-[18px]">tune</span>
+            <button id="shotsbtn" class="w-7 h-7 rounded-full flex items-center justify-center text-on-surface cursor-pointer" title="Catture" data-i18n-title="shots.title" hidden>
+              <span class="material-symbols-outlined text-[18px]">photo_library</span>
+            </button>
+            <button id="setbtn" class="w-7 h-7 rounded-full flex items-center justify-center text-primary cursor-pointer" title="Impostazioni" data-i18n-title="set.title">
+              <span class="material-symbols-outlined text-[18px]">settings</span>
             </button>
           </div>
         </div>
@@ -102,7 +114,7 @@
             <div id="hero-badges" class="flex items-center gap-space-sm flex-wrap">
               <div id="hero-status-pill" class="flex items-center gap-space-xs px-space-md py-1 rounded-full bg-primary-container text-on-primary-container shadow-md font-bold">
                 <span class="w-2 h-2 rounded-full bg-on-primary-container animate-pulse"></span>
-                <span class="material-symbols-outlined text-[16px]">play_arrow</span>
+                <span id="hero-status-icon" class="material-symbols-outlined text-[16px]">play_arrow</span>
                 <span id="hero-status-text" class="font-label-md text-label-md uppercase tracking-wider font-bold">PRONTO</span>
               </div>
               <div id="hero-platform-pill" class="flex items-center gap-space-xs px-space-sm py-1 rounded-full bg-surface-container-high/80 backdrop-blur-md text-on-surface border border-outline-variant/20">
@@ -121,7 +133,7 @@
                 <div class="h-px w-16 bg-primary-fixed/30"></div>
               </div>
               <div id="hero-title-box" class="marquee-box my-2">
-                <h1 id="hero-title" class="marquee-content font-display-hero text-display-hero text-on-surface uppercase tracking-tight leading-none drop-shadow-[0_4px_32px_rgba(0,0,0,0.85)] tracking-wider"></h1>
+                <h1 id="hero-title" class="marquee-content font-display-hero text-display-hero text-on-surface uppercase tracking-tight leading-none tracking-wider"></h1>
               </div>
               <div id="hero-subtitle-box" class="marquee-box -mt-1">
                 <p id="hero-subtitle" class="marquee-content font-headline-md text-headline-md text-primary tracking-wider uppercase font-bold tracking-widest"></p>
@@ -142,17 +154,14 @@
 
             <div id="actions-strip" class="flex items-center gap-space-md mt-3 flex-wrap">
               <button id="btn-play" data-f class="fbtn group flex items-center gap-space-md px-space-xl py-space-md rounded-full bg-primary-container text-on-primary-container shadow-xl hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer shadow-[0_0_24px_rgb(var(--c-primary-container)/0.4)]">
-                <div class="w-8 h-8 rounded-full bg-on-primary-container text-primary-container flex items-center justify-center font-label-lg text-label-lg font-bold kb-a">A</div>
                 <span id="btn-play-label" class="font-headline-sm text-headline-sm font-extrabold tracking-wide">AVVIA GIOCO</span>
                 <span class="material-symbols-outlined text-[24px] group-hover:translate-x-1 transition-transform">play_arrow</span>
               </button>
-              <button id="btn-cover" data-f class="fbtn flex items-center gap-space-sm px-space-lg py-space-md rounded-full bg-surface-container-high/80 hover:bg-surface-container-highest text-on-surface border border-outline-variant/25 backdrop-blur-xl shadow-md transition-all cursor-pointer">
-                <div class="w-6 h-6 rounded-full bg-surface-container-highest text-primary flex items-center justify-center font-label-md text-label-md font-bold kb-x">X</div>
-                <span class="material-symbols-outlined text-[18px] text-primary">image</span>
-                <span id="lbl-cover" class="font-headline-sm text-headline-sm font-semibold" data-i18n="btn.cover">Copertina</span>
+              <button id="btn-menu" data-f class="fbtn flex items-center gap-space-sm px-space-lg py-space-md rounded-full bg-surface-container-high/80 hover:bg-surface-container-highest text-on-surface border border-outline-variant/25 backdrop-blur-xl shadow-md transition-all cursor-pointer">
+                <span class="material-symbols-outlined text-[18px] text-primary">tune</span>
+                <span id="lbl-menu" class="font-headline-sm text-headline-sm font-semibold" data-i18n="hint.options">Opzioni</span>
               </button>
               <button id="btn-fav" data-f class="fbtn flex items-center gap-space-sm px-space-lg py-space-md rounded-full bg-surface-container-high/80 hover:bg-surface-container-highest text-on-surface border border-outline-variant/25 backdrop-blur-xl shadow-md transition-all cursor-pointer">
-                <div class="w-6 h-6 rounded-full bg-surface-container-highest text-primary flex items-center justify-center font-label-md text-label-md font-bold kb-y">Y</div>
                 <span id="fav-icon" class="material-symbols-outlined text-[18px] text-primary">favorite_border</span>
                 <span id="fav-label" class="font-headline-sm text-headline-sm font-semibold">Preferito</span>
               </button>
@@ -232,7 +241,7 @@
             <div class="flex items-center justify-between mb-2">
               <div class="flex items-center gap-space-xs">
                 <div class="w-3 h-3 rounded-full bg-primary shadow-[0_0_8px_rgb(var(--c-primary)/0.7)]"></div>
-                <span class="font-label-md text-label-md text-primary tracking-wider uppercase font-bold">Spotify</span>
+                <span class="font-label-md text-label-md text-primary tracking-wider uppercase font-bold" id="sp-app">Spotify</span>
               </div>
               <div id="sp-eq" class="eq flex items-end gap-0.5 h-4"><span></span><span></span><span></span><span></span><span></span></div>
             </div>
@@ -267,8 +276,8 @@
             </div>
             <div class="flex items-center gap-space-sm">
               <button id="dc-open" data-f class="fbtn flex-1 flex items-center justify-center gap-space-xs h-10 rounded-full bg-surface-container-high/80 text-on-surface cursor-pointer" title="Discord">
-                <span class="material-symbols-outlined text-[18px] text-primary">headset_mic</span>
-                <span class="font-label-lg text-label-lg font-bold">Discord Social</span>
+                <span class="dc-glyph text-primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></span>
+                <span class="font-label-lg text-label-lg font-bold">Discord</span>
               </button>
               <button id="br-open" data-f class="fbtn flex-1 flex items-center justify-center gap-space-xs h-10 rounded-full bg-surface-container-high/80 text-on-surface cursor-pointer" title="Browser" data-i18n-title="w.browser">
                 <span class="material-symbols-outlined text-[18px] text-primary">language</span>
@@ -276,45 +285,27 @@
               </button>
             </div>
             <div class="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-md text-label-md border-t border-outline-variant/15">
-              <div class="flex items-center gap-1.5"><span class="material-symbols-outlined text-[15px] text-primary">open_in_new</span><span id="lbl-links-hint" data-i18n="w.links_hint">Si aprono fuori dal launcher</span></div>
+              <div class="flex items-center gap-1.5"><span class="material-symbols-outlined text-[15px] text-primary">forum</span><span id="lbl-links-hint" data-i18n="w.links_hint">Amici, chiamate e web</span></div>
             </div>
           </div>
 
           <!-- Telemetria -->
-          <div id="w-telemetry" class="md:col-span-5 bg-surface-container-low/75 backdrop-blur-2xl rounded-lg p-space-md shadow-xl flex flex-col justify-between">
-            <div class="flex items-center justify-between mb-2">
-              <div class="flex items-center gap-space-xs">
-                <span class="material-symbols-outlined text-[16px] text-primary">memory</span>
-                <span id="lbl-telemetry" class="font-label-md text-label-md text-primary tracking-wider uppercase font-bold" data-i18n="w.telemetry">Telemetria PC</span>
-              </div>
-              <div class="flex items-center gap-space-xs">
-                <span id="lib-count-pill" class="px-space-xs py-0.5 rounded-full bg-surface-container-highest text-primary font-label-md text-[10px]">0 GIOCHI</span>
-              </div>
+          <div id="w-telemetry" class="md:col-span-5 telemetry-card">
+            <header class="telemetry-head">
+              <div class="telemetry-title"><span class="material-symbols-outlined" aria-hidden="true">memory</span><span id="lbl-telemetry" data-i18n="w.telemetry">Telemetria PC</span></div>
+              <span id="lib-count-pill" class="telemetry-count">0 GIOCHI</span>
+            </header>
+            <div class="telemetry-metrics">
+              <section class="telemetry-metric">
+                <div class="telemetry-readout"><span class="telemetry-label"><span class="material-symbols-outlined" aria-hidden="true">memory</span>CPU</span><span id="telemetry-cpu-val" class="telemetry-value">0%</span></div>
+                <div class="telemetry-track"><div id="telemetry-cpu-bar" class="telemetry-fill" style="width:0%"></div></div>
+              </section>
+              <section class="telemetry-metric">
+                <div class="telemetry-readout"><span class="telemetry-label"><span class="material-symbols-outlined" aria-hidden="true">developer_board</span>RAM</span><span class="telemetry-memory"><span id="ram-detail">--</span><span id="telemetry-ram-val" class="telemetry-value">0%</span></span></div>
+                <div class="telemetry-track"><div id="telemetry-ram-bar" class="telemetry-fill" style="width:0%"></div></div>
+              </section>
             </div>
-            <div class="grid grid-cols-2 gap-space-md">
-              <div class="p-space-xs rounded-DEFAULT bg-surface-container/70 flex flex-col gap-1">
-                <div class="flex items-center justify-between text-on-surface-variant font-label-md text-label-md">
-                  <span class="truncate flex items-center gap-1 text-on-surface"><span class="material-symbols-outlined text-[14px] text-primary">memory</span>CPU</span>
-                </div>
-                <div class="flex items-center justify-between">
-                  <div class="w-full bg-surface-container-highest h-1 rounded-full overflow-hidden mr-2"><div id="telemetry-cpu-bar" class="bg-primary h-full rounded-full shadow-[0_0_8px_rgb(var(--c-primary)/0.6)]" style="width:0%"></div></div>
-                  <span id="telemetry-cpu-val" class="font-label-md text-label-md text-on-surface font-semibold shrink-0">0%</span>
-                </div>
-              </div>
-              <div class="p-space-xs rounded-DEFAULT bg-surface-container/70 flex flex-col gap-1">
-                <div class="flex items-center justify-between text-on-surface-variant font-label-md text-label-md">
-                  <span class="truncate flex items-center gap-1 text-on-surface"><span class="material-symbols-outlined text-[14px] text-primary">developer_board</span>RAM</span>
-                  <span id="ram-detail" class="text-primary font-bold">--</span>
-                </div>
-                <div class="flex items-center justify-between">
-                  <div class="w-full bg-surface-container-highest h-1 rounded-full overflow-hidden mr-2"><div id="telemetry-ram-bar" class="bg-primary h-full rounded-full shadow-[0_0_8px_rgb(var(--c-primary)/0.6)]" style="width:0%"></div></div>
-                  <span id="telemetry-ram-val" class="font-label-md text-label-md text-primary font-semibold shrink-0">0%</span>
-                </div>
-              </div>
-            </div>
-            <div class="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-md text-label-md border-t border-outline-variant/15">
-              <div class="flex items-center gap-1.5 text-on-surface"><span class="material-symbols-outlined text-[16px] text-primary">sports_esports</span><span id="dock-gamepad-label">Nessun controller</span></div>
-            </div>
+            <footer class="telemetry-foot"><span class="material-symbols-outlined" aria-hidden="true">sports_esports</span><span id="dock-gamepad-label">Nessun controller</span></footer>
           </div>
         </div>
       </div>
@@ -334,197 +325,86 @@
           <section id="emu-manager-overview" class="flex flex-col gap-space-md w-full">
             <div class="flex items-center justify-between gap-space-sm"><div><h3 class="font-headline-sm text-headline-sm text-on-surface font-bold uppercase tracking-wide">Emulatori installati e disponibili</h3><p class="font-body-sm text-body-sm text-on-surface-variant">Dopo l’installazione, aggiungi la cartella dei giochi per importarli nella libreria.</p></div><span id="emu-manager-count" class="font-label-md text-label-md text-primary">9 piattaforme</span></div>
             <div id="emu-manager-grid" class="emu-manager-grid">
-              <div id="emu-helper-card" class="emu-manager-card emu-helper-card" aria-live="polite"><div class="emu-helper-copy"><span class="material-symbols-outlined">qr_code_2</span><div><strong>FEYORA Helper</strong><span id="emu-helper-status">Preparazione del QR…</span></div></div><img id="emu-helper-qr" alt="QR per aprire FEYORA Helper" class="hidden"><a id="emu-helper-link" data-f target="_blank" rel="noopener noreferrer" class="hidden">Apri sul telefono</a></div>
+              <div id="emu-helper-card" class="emu-manager-card emu-helper-card" aria-live="polite"><div class="emu-helper-copy"><span class="material-symbols-outlined">qr_code_2</span><div><strong>FEYORA Helper</strong><span data-i18n="helper.files">Invia giochi, BIOS e firmware dal telefono</span></div></div><button id="emu-helper-link" data-f type="button" data-i18n="helper.show_qr">Mostra il QR</button></div>
             </div>
           </section>
         </div>
       </section>
 
       <!-- ==================== NEGOZIO: COMPARATORE PREZZI ==================== -->
-      <section id="store-page" class="hidden w-full px-space-xl lg:px-margin-tv max-w-[1720px] mx-auto pt-6 pb-8 flex flex-col gap-space-xl min-h-[calc(100vh-5rem)]">
-
-        <!-- Ricerca -->
-        <div class="w-full max-w-xl mx-auto flex items-center gap-space-sm mt-2">
-          <div class="relative flex-1">
-            <span class="material-symbols-outlined absolute left-4 top-1/2 -translate-y-1/2 text-[22px] text-primary z-10 pointer-events-none">search</span>
-            <input id="store-q" type="text" autocomplete="off" spellcheck="false" placeholder="Cerca giochi su Steam, Epic Games e Xbox…"
-                   class="w-full bg-surface-container-low rounded-DEFAULT pl-12 pr-14 py-space-sm h-11 text-on-surface font-body-md text-body-md outline-none" data-i18n-ph="store.search">
-            <span id="kb-search" class="kb-y absolute right-3 top-1/2 -translate-y-1/2 px-space-xs py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-md text-label-md pointer-events-none z-10">Y</span>
+      <section id="store-page" class="hidden">
+        <div class="store-bar">
+          <div class="store-search">
+            <span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input id="store-q" type="text" autocomplete="off" spellcheck="false" placeholder="Cerca giochi su Steam, Epic Games e Xbox…" data-i18n-ph="store.search">
           </div>
-          <button id="store-refresh" data-f class="fbtn w-11 h-11 rounded-DEFAULT bg-surface-container-low text-on-surface-variant flex items-center justify-center cursor-pointer" title="Aggiorna" data-i18n-title="store.refresh">
-            <span class="material-symbols-outlined text-[22px]">refresh</span>
-          </button>
+          <button id="store-refresh" type="button" data-f title="Aggiorna" data-i18n-title="store.refresh"><span class="material-symbols-outlined" aria-hidden="true">refresh</span></button>
+          <span id="store-note" role="status"></span>
         </div>
 
-        <div id="store-virtual-keyboard" class="store-virtual-keyboard hidden" aria-label="Tastiera virtuale">
-          <div class="vk-row" data-vk-row="0"></div>
-          <div class="vk-row" data-vk-row="1"></div>
-          <div class="vk-row" data-vk-row="2"></div>
-          <div class="vk-row vk-row-actions" data-vk-row="3"></div>
+        <!-- Gioco scelto e confronto fra i negozi: altezza fissa -->
+        <div id="store-hero" class="empty">
+          <div id="sh-bg" aria-hidden="true"><i></i><i></i></div>
+          <div class="sh-text">
+            <div id="sh-tags"></div>
+            <h1 id="sh-title"></h1>
+            <p id="sh-price"></p>
+            <p id="sh-note"></p>
+          </div>
+          <div class="sh-offers"><h2 data-i18n="store.compare">Confronto negozi</h2><div id="sh-rows"></div></div>
         </div>
 
-        <div class="flex items-center justify-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
-          <span id="store-fav-hint-key" class="px-space-xs py-0.5 rounded bg-surface-container-high text-primary font-bold">L3</span>
-          <span id="store-fav-hint">Premi L3 per aggiungere ai preferiti</span>
-        </div>
-
-        <!-- In evidenza + confronto -->
-        <div id="store-hero" class="hidden relative w-full rounded-lg overflow-hidden bg-surface-container-low shadow-xl">
-          <div id="sh-bg" class="absolute inset-0 bg-cover bg-center opacity-30 mix-blend-luminosity scale-105 transition-opacity duration-700"></div>
-          <div class="absolute inset-0 bg-gradient-to-r from-surface-container-lowest via-surface-container-lowest/90 to-transparent"></div>
-          <div class="absolute inset-0 bg-gradient-to-t from-surface-container-lowest via-transparent to-transparent"></div>
-          <div class="relative z-10 p-space-xl lg:p-margin-tv grid grid-cols-1 lg:grid-cols-12 gap-gutter items-center">
-            <div class="lg:col-span-7 flex flex-col items-start gap-space-md min-w-0">
-              <div id="sh-tags" class="flex items-center gap-space-sm flex-wrap"></div>
-              <div class="flex flex-col gap-space-xs max-w-full">
-                <h1 id="sh-title" class="font-display-hero text-display-hero text-primary tracking-tight uppercase font-extrabold truncate max-w-full"></h1>
-                <p id="sh-sub" class="font-headline-md text-headline-md text-on-surface-variant font-semibold"></p>
-              </div>
-              <p id="sh-note" class="font-body-md text-body-md text-on-surface-variant/90 max-w-xl leading-relaxed"></p>
-              <div class="pt-space-sm flex flex-wrap items-center gap-space-md">
-                <button id="sh-open" data-f class="fbtn px-space-xl py-space-md rounded-full bg-primary-container text-on-primary-container font-headline-sm text-headline-sm font-bold flex items-center gap-space-sm cursor-pointer">
-                  <span class="w-6 h-6 rounded-full bg-on-primary-container text-primary-container flex items-center justify-center font-label-md text-label-md font-bold kb-a">A</span>
-                  <span id="sh-open-label">Apri nello store</span>
-                </button>
-                <button id="sh-refresh" data-f class="fbtn px-space-lg py-space-md rounded-full bg-surface-container-high text-primary font-headline-sm text-headline-sm font-semibold flex items-center gap-space-sm cursor-pointer">
-                  <span class="w-6 h-6 rounded-full bg-surface-container text-on-surface-variant flex items-center justify-center font-label-md text-label-md font-bold kb-x">X</span>
-                  <span id="lbl-sh-refresh" data-i18n="store.refresh_prices">Aggiorna prezzi</span>
-                </button>
-              </div>
-            </div>
-            <div class="lg:col-span-5 bg-surface-container-low/90 backdrop-blur-md p-space-lg rounded-lg shadow-2xl flex flex-col gap-space-sm">
-              <div class="flex items-center justify-between pb-space-xs">
-                <div class="flex items-center gap-space-xs">
-                  <span class="material-symbols-outlined text-primary text-[20px]">currency_exchange</span>
-                  <span id="lbl-compare" class="font-headline-sm text-headline-sm text-primary font-bold" data-i18n="store.compare">Confronto negozi</span>
-                </div>
-                <span id="lbl-realtime" class="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider" data-i18n="store.realtime">Prezzi in tempo reale</span>
-              </div>
-              <div id="sh-rows" class="flex flex-col gap-space-sm"></div>
-              <div class="pt-space-xs flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
-                <span id="sh-updated" class="flex items-center gap-1"></span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Offerte -->
-        <div class="w-full">
-          <div class="flex items-center justify-between mb-space-lg">
-            <div class="flex items-center gap-space-sm">
-              <h2 id="store-title" class="font-headline-md text-headline-md text-primary font-bold uppercase tracking-wider">Ultime uscite</h2>
-              <span id="store-count" class="bg-surface-container-high px-space-xs py-0.5 rounded text-primary font-label-md text-label-md font-bold"></span>
-            </div>
-            <span id="store-note" class="font-label-md text-label-md text-on-surface-variant text-right"></span>
-          </div>
-          <div id="store-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-space-md"></div>
-          <div id="store-empty" class="hidden py-10 px-6 text-center bg-surface-container-low/60 rounded-lg">
-            <span class="material-symbols-outlined text-4xl text-primary">search_off</span>
-            <h3 id="lbl-noresult" class="font-headline-sm text-headline-sm text-on-surface mt-2 font-bold" data-i18n="store.empty_title">Nessun risultato</h3>
-            <p id="store-empty-text" class="font-body-sm text-body-sm text-on-surface-variant mt-1"></p>
-          </div>
+        <div id="store-shelves"></div>
+        <div id="store-empty" class="hidden">
+          <span class="material-symbols-outlined" aria-hidden="true">search_off</span>
+          <h3 data-i18n="store.empty_title">Nessun risultato</h3>
+          <p id="store-empty-text"></p>
         </div>
       </section>
     </div>
   </main>
 
-  <!-- ==================== CONSOLE CONTROLLER FOOTER HUD ==================== -->
-
-
-  <!-- ==================== MODAL: CUSTOMIZE COVER ART ==================== -->
-  <div id="m-cover" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Personalizza Copertina">
-    <div class="modal-card cover-modal-card bg-surface-container-low/95 backdrop-blur-2xl p-6 lg:p-8 rounded-3xl shadow-[0_24px_80px_rgba(0,0,0,0.85)]" id="cover-card">
-      
-      <!-- Preview Column (Left) -->
-      <div class="cover-preview-col flex flex-col items-center gap-3">
-        <div class="cover-preview-box w-full aspect-square rounded-2xl relative overflow-hidden bg-surface-container shadow-2xl" id="cp-box">
-          <div class="art absolute inset-0" id="cp-art"></div>
-          <span class="badge absolute top-3 left-3 bg-surface-container-lowest/80 text-primary px-3 py-1 rounded-full font-label-md text-[11px] font-bold" id="cp-badge">STEAM</span>
-          <div class="clabel absolute bottom-3 left-3 right-3 p-2 rounded-xl bg-surface-container-lowest/90 font-bold text-xs truncate" id="cp-label" data-i18n="cover.game">Nome Gioco</div>
+  <!-- ==================== COPERTINA E SFONDO ==================== -->
+  <div id="m-cover" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Copertina e sfondo" data-i18n-aria="menu.cover">
+    <section class="art-page">
+      <div id="ap-bg" aria-hidden="true"><i></i><i></i></div>
+      <header>
+        <div class="ap-tabs" role="tablist">
+          <kbd data-pad="LB"></kbd>
+          <button type="button" id="ap-cover" class="ap-tab" role="tab" data-i18n="btn.cover">Copertina</button>
+          <button type="button" id="ap-background" class="ap-tab" role="tab" data-i18n="cover.background">Sfondo</button>
+          <kbd data-pad="RB"></kbd>
         </div>
-        <p class="font-label-md text-xs text-on-surface-variant text-center" id="cp-format">Copertina selezionata</p>
-        <div id="cp-tile-preview-wrap" class="cover-tile-preview w-full flex flex-col gap-2 p-3 rounded-2xl bg-surface-container-high/70">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-label-md text-[11px] text-primary uppercase font-bold">Anteprima nel tile</span>
-            <span class="font-label-md text-[10px] text-on-surface-variant uppercase">ritaglio reale</span>
-          </div>
-          <div id="cp-tile-preview" class="cover-tile-preview-box relative overflow-hidden rounded-xl bg-surface-container-lowest">
-            <div class="art absolute inset-0" id="cp-tile-art"></div>
-          </div>
+        <button type="button" id="ap-frame" class="ap-btn"><span class="material-symbols-outlined" aria-hidden="true">open_with</span><span data-i18n="cover.frame">Inquadra</span></button>
+        <button type="button" id="ap-reset" class="ap-btn"><span class="material-symbols-outlined" aria-hidden="true">restart_alt</span><span data-i18n="cover.reset">Ripristina predefinita</span></button>
+        <button type="button" id="ap-search" class="ap-btn" aria-expanded="false" aria-controls="ap-search-row"><span class="material-symbols-outlined" aria-hidden="true">search</span><span data-i18n="cover.search">Cerca</span></button>
+        <button type="button" id="ap-browse" class="ap-btn"><span class="material-symbols-outlined" aria-hidden="true">folder_open</span><span data-i18n="cover.browse">Sfoglia file dal PC</span></button>
+        <button type="button" id="ap-link" class="ap-btn" aria-expanded="false" aria-controls="ap-link-row"><span class="material-symbols-outlined" aria-hidden="true">link</span><span data-i18n="cover.link">Da un link</span></button>
+        <div id="ap-search-row" class="ap-row" hidden>
+          <input id="ap-query" type="text" maxlength="120" placeholder="Titolo del gioco" aria-label="Titolo del gioco" data-i18n-ph="cover.query" data-i18n-aria="cover.query" autocomplete="off" spellcheck="false">
+          <button type="button" id="ap-find" class="ap-btn">Steam + SteamGridDB</button>
+          <button type="button" id="ap-google" class="ap-btn">Google</button>
         </div>
-        <div id="cp-position-controls" class="w-full flex flex-col gap-2 p-3 rounded-2xl bg-surface-container-high/70">
-          <div class="flex items-center justify-between gap-2">
-            <label for="cp-position-x" class="font-label-md text-[11px] text-on-surface-variant uppercase">Orizzontale</label>
-            <output id="cp-position-x-value" class="font-label-md text-[11px] text-primary">50%</output>
-          </div>
-          <input id="cp-position-x" type="range" min="0" max="100" value="50" step="1" class="cover-position-range" aria-label="Posizione orizzontale copertina">
-          <div class="flex items-center justify-between gap-2">
-            <label for="cp-position-y" class="font-label-md text-[11px] text-on-surface-variant uppercase">Verticale</label>
-            <output id="cp-position-y-value" class="font-label-md text-[11px] text-primary">25%</output>
-          </div>
-          <input id="cp-position-y" type="range" min="0" max="100" value="25" step="1" class="cover-position-range" aria-label="Posizione verticale copertina">
+        <div id="ap-link-row" class="ap-row" hidden>
+          <input id="ap-url" type="text" inputmode="url" placeholder="https://" aria-label="Indirizzo dell'immagine" data-i18n-aria="cover.url" autocomplete="off" spellcheck="false">
+          <button type="button" id="ap-url-ok" class="ap-btn" data-i18n="cover.apply">Applica</button>
         </div>
-      </div>
-      
-      <!-- Options Column (Right) -->
-      <div class="cover-options-col flex-1 flex flex-col gap-4 min-w-0">
-        <div>
-          <span class="font-label-md text-xs text-primary-fixed uppercase tracking-wider font-bold" id="cp-status" role="status" aria-live="polite" data-i18n="cover.current">COPERTINA ATTUALE</span>
-          <div id="cp-title-box" class="marquee-box w-full overflow-hidden mt-1">
-            <h2 id="cp-title" class="marquee-content font-headline-md text-xl lg:text-2xl font-bold text-on-surface" data-i18n="cover.title">Personalizza Copertina</h2>
-          </div>
-          <p class="font-body-sm text-on-surface-variant mt-1" data-i18n="cover.help">Scegli tra le grafiche suggerite, inserisci un link web o carica un file dal PC.</p>
-          <div class="flex items-center gap-2 p-1 rounded-xl bg-surface-container-high/70" role="tablist" aria-label="Tipo immagine">
-            <button id="cp-mode-cover" type="button" role="tab" aria-selected="true" class="cp-mode-btn active flex-1 px-3 py-2 rounded-lg font-label-md font-bold cursor-pointer">Copertina</button>
-            <button id="cp-mode-background" type="button" role="tab" aria-selected="false" class="cp-mode-btn flex-1 px-3 py-2 rounded-lg font-label-md font-bold cursor-pointer">Sfondo</button>
-          </div>
-          <p id="cp-mode-help" class="font-body-sm text-on-surface-variant mt-2">Scegli una copertina: la miniatura accanto mostra il ritaglio usato nella libreria. La scelta si salva subito.</p>
+      </header>
+      <div class="ap-stage">
+        <div id="ap-tile">
+          <div id="ap-art"></div>
+          <button type="button" class="ap-move" data-step="-1" tabindex="-1" aria-hidden="true"><span class="material-symbols-outlined">keyboard_arrow_up</span></button>
+          <button type="button" class="ap-move" data-step="1" tabindex="-1" aria-hidden="true"><span class="material-symbols-outlined">keyboard_arrow_down</span></button>
         </div>
-
-        <!-- Quick Actions Row -->
-        <div class="flex items-center gap-3 flex-wrap">
-          <button id="cp-browse-btn" class="flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary-container text-on-primary-container font-label-md font-bold shadow-md hover:scale-105 active:scale-95 transition-all cursor-pointer">
-            <span class="material-symbols-outlined text-[18px]">folder_open</span>
-            <span data-i18n="cover.browse">Sfoglia File dal PC</span>
-            <span class="w-5 h-5 rounded-full bg-on-primary-container text-primary-container flex items-center justify-center text-[10px] ml-1">A</span>
-          </button>
-
-          <button id="cp-reset-btn" class="flex items-center gap-2 px-5 py-2.5 rounded-full bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-md font-bold transition-all cursor-pointer">
-            <span class="material-symbols-outlined text-[18px]">refresh</span>
-            <span data-i18n="cover.reset">Ripristina Predefinita</span>
-            <span class="w-5 h-5 rounded-full bg-secondary text-on-secondary flex items-center justify-center text-[10px] ml-1">Y</span>
-          </button>
-        </div>
-
-        <!-- Suggestions Grid -->
-        <div class="flex flex-col gap-2">
-          <span class="font-label-md text-xs text-primary-fixed font-bold uppercase tracking-wider" id="cp-suggested-label" data-i18n="cover.suggested">Copertine Suggerite & Ufficiali</span>
-          <div id="cp-suggestions" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto p-1" role="group" aria-label="Immagini disponibili" aria-busy="false">
-            <!-- Populated dynamically via JS -->
-          </div>
-        </div>
-
-        <!-- URL Input Field -->
-        <div class="flex flex-col gap-1.5">
-          <span class="font-label-md text-xs text-on-surface-variant font-bold uppercase tracking-wider" data-i18n="cover.url">Oppure incolla un URL immagine web</span>
-          <div class="flex items-center gap-2">
-            <input id="cp-url-in" type="text" placeholder="https://example.com/cover.jpg" class="flex-1 h-11 px-4 rounded-xl bg-surface-container font-body-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary-container" autocomplete="off" spellcheck="false" />
-            <button id="cp-apply-url-btn" class="h-11 px-5 rounded-xl bg-primary-container text-on-primary-container font-label-md font-bold hover:scale-105 transition-all cursor-pointer" data-i18n="cover.apply">
-              Applica
-            </button>
-          </div>
-        </div>
-
-        <!-- Close Button -->
-        <div class="flex justify-end pt-2">
-          <button id="cp-close-btn" class="flex items-center gap-2 px-6 py-2.5 rounded-full bg-surface-container-high text-on-surface-variant hover:text-on-surface font-label-md font-bold transition-all cursor-pointer">
-            <span class="material-symbols-outlined text-[18px]">close</span>
-            <span data-i18n="cover.close">Chiudi [B]</span>
-          </button>
+        <div class="ap-text">
+          <h2 id="ap-title"></h2>
+          <p id="ap-info" role="status" aria-live="polite"></p>
         </div>
       </div>
-
-    </div>
+      <div id="ap-rail" role="group" aria-label="Immagini" data-i18n-aria="menu.cover"></div>
+      <footer id="ap-note" role="status"></footer>
+      <p id="ap-pane" role="status" data-i18n="cover.google_wait" hidden>Apro Google Immagini…</p>
+    </section>
   </div>
 
   <!-- ==================== MODAL: GAME DETAILS ==================== -->
@@ -568,17 +448,19 @@
 
         <div class="flex items-center gap-3 mt-2 flex-wrap">
           <button id="md-play" class="flex-1 py-3 rounded-full bg-primary-container text-on-primary-container font-headline-sm font-bold shadow-md cursor-pointer" data-i18n="det.play">
-            Avvia Gioco [A]
+            Avvia Gioco
           </button>
           <button id="md-cover-btn" class="px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer" data-i18n="det.cover">
-            Cambia Copertina [X]
+            Cambia Copertina
           </button>
           <button id="md-dlc" class="hidden px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer">Segna come DLC</button>
+          <button id="md-options" class="hidden px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer" data-i18n="det.options">Opzioni di avvio</button>
+          <button id="md-hide" class="hidden px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer">Nascondi</button>
           <button id="md-remove" class="hidden px-5 py-3 rounded-full bg-error/20 text-error font-label-md font-bold cursor-pointer" data-i18n="det.remove">
             Rimuovi dalla libreria
           </button>
           <button id="md-close" class="px-5 py-3 rounded-full bg-surface-container-high text-on-surface-variant font-label-md font-bold cursor-pointer" data-i18n="cover.close">
-            Chiudi [B]
+            Chiudi
           </button>
         </div>
       </div>
@@ -587,88 +469,230 @@
 
   <!-- ===================== IMPOSTAZIONI ===================== -->
   <div id="m-settings" class="modal-overlay" role="dialog" aria-modal="true" data-i18n-aria="set.title">
-    <div class="modal-card bg-surface-container-low/95 backdrop-blur-2xl rounded-lg shadow-[0_24px_80px_rgba(0,0,0,0.85)] w-full max-w-5xl mx-4 flex overflow-hidden" style="height:min(80vh,760px)">
-      <aside class="w-64 shrink-0 bg-surface-container-lowest/60 p-space-md flex flex-col">
-        <div class="flex items-center gap-space-sm px-space-sm pt-space-xs pb-space-md">
-          <span class="material-symbols-outlined text-primary text-[26px]">tune</span>
-          <h2 data-i18n="set.title" class="font-headline-md text-headline-md text-on-surface font-bold">Impostazioni</h2>
+    <div class="modal-card">
+      <aside>
+        <div class="set-brand">
+          <img src="/static/logo-48.png" srcset="/static/logo-48.png 1x, /static/logo-96.png 2x" alt="FEYORA" width="48" height="48">
+          <h2 data-i18n="set.title">Impostazioni</h2>
         </div>
-        <nav id="set-cats" class="flex flex-col gap-space-xs"></nav>
-        <button id="st-close-top" class="mt-auto flex items-center gap-space-sm px-space-md py-space-sm rounded-full bg-surface-container-high/70 text-on-surface-variant cursor-pointer">
-          <span class="material-symbols-outlined text-[20px]">close</span>
-          <span data-i18n="set.close" class="font-label-lg text-label-lg font-bold">Chiudi</span>
+        <nav id="set-cats"></nav>
+        <button id="st-close-top" type="button">
+          <span class="material-symbols-outlined">close</span>
+          <span data-i18n="set.close">Chiudi</span>
         </button>
       </aside>
-      <section id="set-panel" class="flex-1 min-w-0 overflow-y-auto p-space-lg">
-        <h3 id="set-panel-title" class="font-headline-md text-headline-md text-primary font-bold mb-space-md"></h3>
-        <div id="set-rows" class="flex flex-col gap-space-sm"></div>
+      <section class="set-main">
+        <header class="set-head">
+          <span id="set-panel-icon" class="material-symbols-outlined" aria-hidden="true"></span>
+          <h3 id="set-panel-title"></h3>
+        </header>
+        <div id="set-panel"><div id="set-rows"></div></div>
       </section>
     </div>
   </div>
 
-  <!-- ==================== MODAL: DISCORD SOCIAL ==================== -->
-  <div id="m-discord-social" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="discord-social-title">
-    <section class="modal-card bg-surface-container-low/95 backdrop-blur-2xl rounded-lg shadow-[0_24px_80px_rgba(0,0,0,0.85)] w-full max-w-3xl mx-4 flex flex-col overflow-hidden p-6">
-      <header class="flex items-center justify-between gap-4 border-b border-outline-variant/20 pb-4">
+  <!-- ==================== MODAL: DISCORD ==================== -->
+  <div id="m-discord" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="dc-title">
+    <section class="modal-card">
+      <header>
+        <span class="dc-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></span>
         <div>
-          <h2 id="discord-social-title" class="font-headline-md text-headline-md text-on-surface font-bold">Discord Social</h2>
-          <p id="discord-social-status" class="font-body-sm text-on-surface-variant mt-1" role="status" aria-live="polite">Controllo integrazione…</p>
+          <h2 id="dc-title">Discord</h2>
+          <p id="dc-status" role="status" aria-live="polite"></p>
         </div>
-        <button id="discord-social-close" type="button" class="sf w-10 h-10 rounded-full bg-surface-container-high text-on-surface-variant" aria-label="Chiudi Discord Social"><span class="material-symbols-outlined">close</span></button>
+        <button id="dc-close" type="button" class="sf" data-i18n-title="set.close" title="Chiudi"><span class="material-symbols-outlined">close</span></button>
       </header>
-      <div class="discord-actions flex flex-wrap gap-3 py-4">
-        <button id="discord-social-connect" type="button" class="sf px-5 py-3 rounded-full bg-primary text-on-primary font-label-md font-bold">Collega Discord</button>
-        <button id="discord-social-refresh" type="button" class="sf px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold">Aggiorna amici</button>
-        <button id="discord-social-open-app" type="button" class="sf px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold">Apri Discord</button>
+      <div class="dc-body">
+        <div id="dc-preview">
+          <p class="dc-caption" data-i18n="dc.preview">Come ti vedono gli amici</p>
+          <div class="dc-user"><span id="dc-avatar" class="dc-avatar"></span><b id="dc-name"></b></div>
+          <div class="dc-activity">
+            <span id="dc-cover"><span class="material-symbols-outlined">sports_esports</span></span>
+            <div><b id="dc-game"></b><span id="dc-note"></span></div>
+          </div>
+        </div>
+        <button id="dc-share" type="button" role="switch" class="sf dc-row">
+          <span><b data-i18n="dc.share">Mostra a cosa sto giocando</b><small data-i18n="dc.share_d">Titolo, copertina e tempo di gioco sul tuo profilo Discord</small></span>
+          <span class="tg"><span></span></span>
+        </button>
+        <button id="dc-autostart" type="button" role="switch" class="sf dc-row">
+          <span><b data-i18n="dc.autostart">Apri Discord insieme a FEYORA</b><small data-i18n="dc.autostart_d">Parte ridotto a icona, senza coprire il launcher</small></span>
+          <span class="tg"><span></span></span>
+        </button>
+        <div id="dc-friends-box" class="hidden">
+          <div class="dc-friends-head"><p class="dc-caption" data-i18n="dc.friends">Amici online</p><span id="dc-friends-note"></span><button id="dc-connect" type="button" class="sf" data-i18n="dc.connect">Collega account</button></div>
+          <div id="dc-friends"></div>
+        </div>
       </div>
-      <div id="discord-social-friends" class="flex flex-col gap-2 min-h-24 max-h-[50vh] overflow-y-auto" aria-live="polite"></div>
-      <p class="discord-help">D-Pad / stick: naviga · A: seleziona · B: chiudi<br>Mostra amici e presenza Discord. Chiamate e canali vocali dei server non sono disponibili tramite questa integrazione.</p>
+      <button id="dc-main" type="button" class="sf"></button>
     </section>
   </div>
 
 
-  <!-- ==================== FULL-SCREEN STEAM LIBRARY ==================== -->
+  <!-- ==================== LIBRERIA: GIOCHI DA INSTALLARE ==================== -->
   <section id="owned-page" class="owned-page" aria-labelledby="owned-heading" aria-hidden="true">
+    <div id="owned-backdrop" aria-hidden="true"></div>
     <div class="owned-page-shell">
       <header class="owned-page-header">
         <div class="owned-page-title">
-          <span class="material-symbols-outlined" aria-hidden="true">sports_esports</span>
           <div>
             <h1 id="owned-heading" data-i18n="owned.title">Libreria</h1>
-            <p id="owned-status" data-i18n="owned.loading">Caricamento...</p>
+            <p id="owned-status" data-i18n="owned.loading_generic">Caricamento...</p>
           </div>
         </div>
         <div class="owned-page-actions">
+          <button id="owned-nexus" type="button" class="sf owned-page-back" hidden>
+            <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+            <span data-i18n="owned.nexus">Giochi Xbox con Nexus</span>
+          </button>
           <button id="owned-connect-accounts" type="button" class="sf owned-account-action">
             <span class="material-symbols-outlined" aria-hidden="true">account_circle</span>
             <span data-i18n="owned.connect_accounts">Collega i tuoi account</span>
           </button>
-          <button id="owned-close" type="button" class="sf owned-page-back" aria-label="Torna alla home">
+          <button id="owned-close" type="button" class="sf owned-page-back">
             <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-            <span data-i18n="owned.back_home">Torna alla home [B]</span>
+            <span data-i18n="owned.back_home">Torna alla home</span>
           </button>
         </div>
       </header>
+      <div id="owned-spot" class="empty">
+        <p id="owned-spot-store"></p>
+        <h2 id="owned-spot-title"></h2>
+        <div id="owned-spot-facts"></div>
+      </div>
+      <div class="owned-bar">
+        <div id="owned-tabs" class="owned-tabs" role="group" aria-label="Store"></div>
+        <button id="owned-sort" type="button" class="sf owned-tab">
+          <span class="material-symbols-outlined" aria-hidden="true">swap_vert</span><span></span>
+        </button>
+        <label class="apps-search"><span class="material-symbols-outlined" aria-hidden="true">search</span>
+          <input id="owned-q" type="text" class="sf" autocomplete="off" spellcheck="false" data-i18n-ph="owned.search" placeholder="Cerca"></label>
+      </div>
+      <p id="owned-none" data-i18n="owned.none" hidden>Nessun gioco trovato.</p>
       <div id="owned-grid" class="owned-grid" aria-label="Giochi da installare"></div>
-      <footer class="owned-page-hint" aria-hidden="true"><span data-i18n="owned.nav_hint">A: installa · B: torna alla home</span></footer>
+    </div>
+  </section>
+
+  <!-- Catture fatte dall'overlay (Linux) -->
+  <section id="shots-page" class="owned-page" role="dialog" aria-modal="true" aria-labelledby="shots-heading">
+    <div class="owned-page-shell">
+      <header class="owned-page-header">
+        <div class="owned-page-title">
+          <span class="material-symbols-outlined" aria-hidden="true">photo_library</span>
+          <div>
+            <h1 id="shots-heading" data-i18n="shots.title">Catture</h1>
+            <p id="shots-status" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="owned-page-actions">
+          <button id="shots-phone" type="button" class="sf owned-account-action">
+            <span class="material-symbols-outlined" aria-hidden="true">qr_code_2</span>
+            <span data-i18n="shots.phone">Scarica con FEYORA Helper</span>
+          </button>
+          <button id="shots-close" type="button" class="sf owned-page-back">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span data-i18n="owned.back_home">Torna alla home</span>
+          </button>
+        </div>
+      </header>
+      <div id="shots-grid" class="shots-grid"></div>
+    </div>
+    <div id="shot-view" hidden>
+      <img id="shot-image" alt="">
+      <footer>
+        <div><strong id="shot-game"></strong><small id="shot-info"></small></div>
+        <button id="shot-phone" type="button" class="opt-btn main" data-i18n="shots.phone" style="flex:none">Scarica con FEYORA Helper</button>
+        <button id="shot-trash" type="button" class="opt-btn">Sposta nel cestino</button>
+        <button id="shot-back" type="button" class="opt-btn" data-i18n="cover.close">Chiudi</button>
+      </footer>
+    </div>
+  </section>
+
+  <!-- Parametri di avvio del gioco (Linux) -->
+  <div id="m-options" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="opt-heading">
+    <div class="opt-card">
+      <header><h2 id="opt-heading" data-i18n="det.options">Opzioni di avvio</h2><p id="opt-game"></p></header>
+      <div id="opt-rows"></div>
+      <p id="opt-others" class="opt-note"></p>
+      <p id="opt-note" class="opt-note" role="status"></p>
+      <footer>
+        <button id="opt-apply" type="button" class="opt-btn main" data-i18n="opt.apply">Applica</button>
+        <button id="opt-close" type="button" class="opt-btn" data-i18n="cover.close">Chiudi</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- ==================== MENU DEL GIOCO ==================== -->
+  <div id="m-game-menu" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="gm-title">
+    <div class="game-menu">
+      <div id="gm-art" aria-hidden="true"></div>
+      <header><h2 id="gm-title"></h2><p id="gm-source"></p></header>
+      <div id="gm-rows"></div>
+    </div>
+  </div>
+
+  <!-- ==================== APP DEL MENU DEL DESKTOP (Linux) ==================== -->
+  <section id="apps-page" class="owned-page" role="dialog" aria-modal="true" aria-labelledby="apps-heading">
+    <div class="owned-page-shell">
+      <header class="owned-page-header">
+        <div class="owned-page-title">
+          <span class="material-symbols-outlined" aria-hidden="true">apps</span>
+          <div>
+            <h1 id="apps-heading" data-i18n="apps.title">Aggiungi un'app</h1>
+            <p id="apps-status" aria-live="polite"></p>
+          </div>
+        </div>
+        <div class="owned-page-actions">
+          <label class="apps-search"><span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input id="apps-q" type="text" class="sf" autocomplete="off" spellcheck="false" data-i18n-ph="apps.search" placeholder="Cerca"></label>
+          <button id="apps-file" type="button" class="sf owned-page-back">
+            <span class="material-symbols-outlined" aria-hidden="true">folder_open</span>
+            <span data-i18n="apps.file">Scegli un file</span>
+          </button>
+          <button id="apps-close" type="button" class="sf owned-page-back">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span data-i18n="owned.back_home">Torna alla home</span>
+          </button>
+        </div>
+      </header>
+      <div id="apps-grid" class="apps-grid"></div>
     </div>
   </section>
 
   <!-- ==================== MODAL: STEAM QR SETUP ==================== -->
+  <div id="m-control-center" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="cc-title">
+    <section class="modal-card cc-card">
+      <header class="cc-head">
+        <h2 id="cc-title">FEYORA Control Center</h2>
+        <strong id="cc-volume" aria-live="polite">--</strong>
+      </header>
+      <div class="cc-meter" aria-hidden="true"><i id="cc-meter"></i></div>
+      <div class="cc-actions">
+        <button type="button" data-audio="down"><span class="material-symbols-outlined">volume_down</span><b id="cc-down"></b></button>
+        <button type="button" data-audio="mute"><span class="material-symbols-outlined">volume_off</span><b id="cc-mute"></b></button>
+        <button type="button" data-audio="up"><span class="material-symbols-outlined">volume_up</span><b id="cc-up"></b></button>
+        <button type="button" id="cc-close-btn"><span class="material-symbols-outlined">close</span><b id="cc-close"></b></button>
+      </div>
+    </section>
+  </div>
+
   <div id="m-steam-setup" class="modal-overlay steam-qr-overlay" role="dialog" aria-modal="true" aria-label="FEYORA Helper">
     <div class="steam-qr-dialog">
-      <div class="steam-qr-brand"><span class="material-symbols-outlined">hub</span><span>FEYORA Helper</span></div>
-      <h2 data-i18n="steamqr.title">Apri FEYORA Helper</h2>
+      <div class="steam-qr-brand"><img src="/static/logo-48.png" srcset="/static/logo-48.png 1x, /static/logo-96.png 2x" width="32" height="32" alt=""><span>FEYORA Helper</span></div>
+      <h2 data-i18n="steamqr.title">Usa il telefono con FEYORA</h2>
       <p id="steam-setup-status" class="steam-qr-status font-body-md text-on-surface-variant mt-3" data-i18n="owned.setup_starting">Preparazione accesso sicuro…</p>
       <div class="steam-qr-frame"><img id="steam-setup-qr" alt="QR per aprire la pagina locale FEYORA"></div>
-      <p class="steam-qr-instructions">Scansiona il QR per collegarti a FEYORA Helper. Telefono e PC devono essere sulla stessa rete Wi-Fi.</p>
       <a id="steam-setup-link" class="steam-qr-link" target="_blank" rel="noopener noreferrer"></a>
       <div id="steam-setup-keybox" class="hidden w-full mt-4">
         <label for="steam-setup-key" class="font-body-sm text-on-surface" data-i18n="owned.api_key">Chiave Web API Steam</label>
         <input id="steam-setup-key" type="password" maxlength="32" autocomplete="off" spellcheck="false" class="w-full mt-2 px-4 py-3 rounded-xl bg-surface-container-high text-on-surface" placeholder="32 caratteri">
         <button id="steam-setup-submit" class="sf px-6 py-3 mt-3 rounded-full bg-primary text-on-primary font-label-md font-bold" data-i18n="owned.verify_key">Verifica e collega</button>
       </div>
-      <button id="steam-setup-close" class="sf steam-qr-close" data-i18n="cover.close">Chiudi [B]</button>
+      <div id="steam-setup-firewall" class="steam-qr-firewall hidden" role="status">
+        <p id="steam-setup-firewall-text"></p>
+        <button id="steam-setup-allow" class="sf steam-qr-close" data-i18n="helper.firewall_allow">Consenti</button>
+      </div>
+      <button id="steam-setup-close" class="sf steam-qr-close" data-i18n="cover.close">Chiudi</button>
     </div>
   </div>
 
@@ -679,7 +703,7 @@
         <div>
           <span class="emu-folder-eyebrow">Libreria emulata</span>
           <h2 id="emu-folder-title">Scegli la cartella dei giochi</h2>
-          <p>Usa la croce direzionale per esplorare le cartelle e premi A per entrare.</p>
+          <p>Usa la croce direzionale per esplorare le cartelle e premi <span data-pad="A" class="pad-key"></span> per entrare.</p>
         </div>
         <span class="material-symbols-outlined emu-folder-header-icon" aria-hidden="true">folder_open</span>
       </header>
@@ -691,7 +715,7 @@
         <button id="emu-folder-up" type="button" class="emu-folder-button secondary" data-f><span class="material-symbols-outlined">arrow_upward</span>Indietro</button>
         <div class="emu-folder-toolbar-spacer"></div>
         <button id="emu-folder-use" type="button" class="emu-folder-button primary" data-f><span class="material-symbols-outlined">check</span>Usa questa cartella</button>
-        <button id="emu-folder-cancel" type="button" class="emu-folder-button secondary" data-f>Chiudi [B]</button>
+        <button id="emu-folder-cancel" type="button" class="emu-folder-button secondary" data-f data-i18n="cover.close">Chiudi</button>
       </div>
       <p id="emu-folder-status" class="emu-folder-status" role="status" aria-live="polite"></p>
       <div id="emu-folder-list" class="emu-folder-list" aria-label="Cartelle disponibili"></div>
@@ -702,17 +726,13 @@
   <div id="launch" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Avvio del gioco">
     <div id="launch-bg" aria-hidden="true"></div>
     <div id="launch-vignette" aria-hidden="true"></div>
-    <div class="launch-card flex flex-col items-center gap-4 text-center max-w-md w-full p-8 rounded-3xl bg-surface-container-low/80 backdrop-blur-2xl shadow-2xl">
-      <div id="lcover" class="hidden"></div>
-      <h2 id="ltitle" class="font-headline-lg text-2xl font-extrabold text-on-surface uppercase" data-i18n="launch.starting_title">Avvio Gioco…</h2>
-      <div class="w-full h-2 rounded-full bg-surface-container-highest overflow-hidden">
-        <div id="lbar" class="h-full bg-primary-container rounded-full transition-all duration-500 shadow-[0_0_12px_rgb(var(--c-primary-container)/0.8)]" style="width: 0%"></div>
-      </div>
-      <p id="lstatus" class="font-body-md text-on-surface-variant" data-i18n="launch.check">Controllo libreria…</p>
-      <div class="flex items-center gap-3 mt-2">
-        <button id="lcancel" class="px-6 py-2.5 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer" data-i18n="launch.cancel">
-          Annulla [B]
-        </button>
+    <div class="launch-card">
+      <p id="lsource"></p>
+      <h2 id="ltitle" data-i18n="launch.starting_title">Avvio Gioco…</h2>
+      <div id="lbar" aria-hidden="true"><i></i></div>
+      <div class="launch-foot">
+        <p id="lstatus" role="status" aria-live="polite"></p>
+        <button id="lcancel" type="button" data-i18n="launch.cancel">Annulla</button>
       </div>
     </div>
   </div>
@@ -723,7 +743,7 @@
   <section id="first-run-onboarding" class="first-run-screen" role="dialog" aria-modal="true" aria-labelledby="first-run-title" aria-describedby="first-run-desc" aria-hidden="true">
     <div class="first-run-glow first-run-glow-a"></div><div class="first-run-glow first-run-glow-b"></div>
     <div class="first-run-content">
-      <div class="first-run-brand"><img src="/static/icon.png" alt=""><span>FEYORA</span></div>
+      <div class="first-run-brand"><img src="/static/logo-48.png" srcset="/static/logo-48.png 1x, /static/logo-96.png 2x" alt=""><span>FEYORA</span></div>
       <p class="first-run-eyebrow" id="first-run-eyebrow">PRIMA CONFIGURAZIONE</p>
       <h1 id="first-run-title">La tua esperienza, pronta al meglio.</h1>
       <p id="first-run-desc" class="first-run-intro">Installa il widget FEYORA per aprire i controlli rapidi mentre giochi, senza interrompere la partita.</p>
@@ -739,13 +759,20 @@
     </div>
   </section>
 
+  <!-- Che cosa fanno i tasti adesso: sempre in basso a destra, anche sopra le finestre -->
+  <footer id="pad-hints" aria-hidden="true"></footer>
+
 </div>
 
 <!-- Scripts -->
 <script src="/static/icons.js"></script>
-<script src="/static/sfx.js"></script>
-<script src="/static/gamepad.js"></script>
-<script src="/static/i18n.js"></script>
-<script src="/static/app.js"></script>
+<script src="/static/sfx.js?v=launch-2"></script>
+<script src="/static/gamepad.js?v=native-input-3"></script>
+<script src="/static/pad-icons.js?v=2"></script>
+<script src="/static/i18n.js?v=installs-1"></script>
+<script src="/static/keyboard.js?v=1"></script>
+<script src="/static/app.js?v=installs-1"></script>
+<script src="/static/motion.js?v=4"></script>
+<script src="/static/ambient-dust.js?v=currents-depth-speed-5"></script>
 </body>
 </html>

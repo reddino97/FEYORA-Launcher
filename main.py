@@ -9,6 +9,7 @@ import subprocess
 from logging.handlers import RotatingFileHandler
 
 import paths
+import session
 
 WINDOW_TITLE = "FEYORA Launcher"
 MUTEX_NAME = "Local\\FEYORA.Launcher.SingleInstance"
@@ -175,6 +176,16 @@ def start_server():
 class NativeApi:
     def __init__(self):
         self._window = None
+        self._images = None
+
+    def google_images(self, name, *options):
+        """Google Immagini sopra la pagina; False dove non si puo' e serve il browser."""
+        if not sys.platform.startswith("linux") or not self._window:
+            return False
+        if not self._images:
+            from image_search import ImageSearch
+            self._images = ImageSearch(self._window)
+        return self._images.command(name, *options)
 
     def toggle_fullscreen(self):
         if self._window:
@@ -190,23 +201,12 @@ class NativeApi:
         if self._window:
             self._window.minimize()
 
-    def open_keyboard(self):
-        """Apre la tastiera virtuale di Windows per gli input del launcher."""
-        if sys.platform != "win32":
-            return False
-        for command in (("TabTip.exe",), ("osk.exe",)):
-            try:
-                subprocess.Popen(command, close_fds=True)
-                return True
-            except OSError:
-                continue
-        return False
-
 
 def make_file_dialog(window):
     types = {
         "image": ("File Immagine (*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif)", "Tutti i file (*.*)"),
-        "exe": ("App e giochi (*.exe;*.lnk;*.bat;*.url)", "Tutti i file (*.*)"),
+        "exe": (("App e giochi (*.AppImage;*.sh;*.x86_64)" if sys.platform.startswith("linux")
+                 else "App e giochi (*.exe;*.lnk;*.bat;*.url)"), "Tutti i file (*.*)"),
     }
 
     def pick(kind="image"):
@@ -226,13 +226,57 @@ def make_file_dialog(window):
     return pick
 
 
+def allow_sound_at_startup(base_url):
+    """WebKitGTK blocca l'audio fino al primo clic, che con il controller non arriva mai.
+
+    Il permesso vale solo per la pagina locale di FEYORA."""
+    from webview.platforms import gtk
+    original = gtk.BrowserView.on_navigation
+
+    def on_navigation(view, webview_, decision, decision_type):
+        if type(decision) is gtk.webkit.NavigationPolicyDecision:
+            action = decision.get_navigation_action()
+            if action.get_frame_name() != "_blank" and action.get_request().get_uri().startswith(base_url):
+                decision.use_with_policies(gtk.webkit.WebsitePolicies(
+                    autoplay=gtk.webkit.AutoplayPolicy.ALLOW))
+                return True
+        return original(view, webview_, decision, decision_type)
+
+    gtk.BrowserView.on_navigation = on_navigation
+
+
+def report_ready():
+    """Dice alla sessione di Legacy che FEYORA e' comparsa: altrimenti aprirebbe GNOME."""
+    import game_mode
+    try:
+        game_mode.request("ready")
+    except game_mode.GameModeError:
+        logging.warning("Sessione FEYORA non raggiungibile")
+
+
 def main():
     if "--feyora-hud-host" in sys.argv:
         setup_logging()
         logging.info("Avvio processo nativo FEYORA HUD")
         from hud_host import run as run_hud_host
         return run_hud_host()
+    if "--feyora-gamescope-hud" in sys.argv:
+        setup_logging()
+        logging.info("Avvio overlay FEYORA per Gamescope")
+        from gamescope_hud import run_host
+        return run_host()
     setup_logging()
+    if "--gamemode" in sys.argv:    # voce "Modalita' gioco" dell'icona
+        import game_mode
+        import host
+        try:
+            game_mode.enter()
+        except game_mode.GameModeError as exc:
+            message = ("Modalità gioco non installata: serve la password"
+                       if str(exc) == "gamemode_cancelled" else "La modalità gioco non si è avviata")
+            host.run(["notify-send", "-a", "FEYORA", "FEYORA", message], check=False)
+            return 1
+        return 0
     logging.info("Avvio FEYORA (frozen=%s, dati in %s)", paths.FROZEN, paths.DATA_DIR)
     widget_action = _hud_action_argument()
 
@@ -248,62 +292,122 @@ def main():
         return 1
     srv, port, token = started
 
+    if sys.platform == "win32":
+        browser_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
+        autoplay_arg = "--autoplay-policy=no-user-gesture-required"
+        if autoplay_arg not in browser_args:
+            os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"{browser_args} {autoplay_arg}".strip()
+
+    if session.legacy() and os.path.exists("/proc/driver/nvidia/version"):
+        # Col driver NVIDIA, WebKitGTK puo' lasciare la finestra vuota se le passa le immagini
+        # dalla memoria della scheda: cosi' le copia. Non WEBKIT_DISABLE_DMABUF_RENDERER, che fa
+        # disegnare tutto al processore: 3 fotogrammi al secondo invece di 60.
+        os.environ.setdefault("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1")
+
     import webview
     import server
 
-    from gamebar_settings import GameBarSettings
-    from hud_manager import HudManager
     settings = server._settings_with_defaults(server.load_data())
-    manager = HudManager(GameBarSettings(), settings.get("hud_keyboard_shortcut", "ctrl_alt_f10"),
-                         settings.get("hud_controller_combo", "start_select"),
-                         f"http://{server.HOST}:{port}/api/media/control", token,
-                         f"http://{server.HOST}:{port}", settings.get("hud_mode", "native"))
-    server.hud_controller = manager
-    # Game Bar is a separate client: it must work even when native HUD is off.
-    from gamebar_service import GameBarService
+    manager = None
     widget_service = None
-    try:
-        widget_service = GameBarService(f"http://{server.HOST}:{port}", token)
-        widget_service.start()
-    except Exception:
-        logging.exception("Impossibile inizializzare i servizi dell'estensione Game Bar")
-    try:
-        hud_enabled = bool(server._settings_with_defaults(server.load_data()).get("hud_enabled"))
-        # Also repairs a stale Game Bar state after an interrupted launcher exit.
-        manager.set_enabled(hud_enabled, settings.get("hud_mode", "native"))
-        if widget_action:
-            _dispatch_hud_action(widget_action)
-    except Exception:
-        logging.exception("Impossibile inizializzare FEYORA HUD")
+    gamepad_bridge = None
+    fullscreen_windows = None
+    server.hud_controller = None
+    if sys.platform == "win32":
+        from gamebar_settings import GameBarSettings
+        from hud_manager import HudManager
+        manager = HudManager(GameBarSettings(), settings.get("hud_keyboard_shortcut", "ctrl_alt_f10"),
+                             settings.get("hud_controller_combo", "start_select"),
+                             f"http://{server.HOST}:{port}/api/media/control", token,
+                             f"http://{server.HOST}:{port}", settings.get("hud_mode", "native"))
+        server.hud_controller = manager
+        # Game Bar is a separate client: it must work even when native HUD is off.
+        from gamebar_service import GameBarService
+        try:
+            widget_service = GameBarService(f"http://{server.HOST}:{port}", token)
+            widget_service.start()
+        except Exception:
+            logging.exception("Impossibile inizializzare i servizi dell'estensione Game Bar")
+        try:
+            hud_enabled = bool(server._settings_with_defaults(server.load_data()).get("hud_enabled"))
+            # Also repairs a stale Game Bar state after an interrupted launcher exit.
+            manager.set_enabled(hud_enabled, settings.get("hud_mode", "native"))
+            if widget_action:
+                _dispatch_hud_action(widget_action)
+        except Exception:
+            logging.exception("Impossibile inizializzare FEYORA HUD")
+    elif sys.platform.startswith("linux"):
+        import game_mode
+        from gamescope_hud import GamescopeHudManager
+        if session.gamescope():
+            from gamescope_fullscreen import FullscreenWindows
+            fullscreen_windows = FullscreenWindows()
+        manager = GamescopeHudManager("guide")
+        manager.language = str(settings.get("lang") or "it")
+        manager.server = f"http://{server.HOST}:{port} {server.SESSION_COOKIE}={token}"
+        server.hud_controller = manager
+        try:
+            hud_enabled = bool(server._settings_with_defaults(server.load_data()).get("hud_enabled"))
+            # Senza desktop fa anche cio' che di solito fa GNOME: non si puo' spegnere.
+            manager.set_enabled(hud_enabled or game_mode.active())
+        except Exception:
+            logging.exception("Impossibile inizializzare FEYORA HUD Gamescope")
 
     try:
         start_fs = bool(server._settings_with_defaults(server.load_data()).get("start_fullscreen", True))
     except Exception:
         start_fs = True
     api = NativeApi()
+    window_url = f"http://{server.HOST}:{port}/?t={token}"
+    # Qui i controller li legge FEYORA: la pagina non sa se davanti c'e' un gioco.
+    native_gamepad = sys.platform.startswith("linux") and (session.gamescope() or session.legacy())
+    if native_gamepad:
+        window_url += "&native_gamepad=1"
     window = webview.create_window(
         title=WINDOW_TITLE,
-        url=f"http://{server.HOST}:{port}/?t={token}",
+        url=window_url,
         js_api=api,
         width=1280,
         height=720,
-        fullscreen=start_fs,
+        fullscreen=start_fs or session.alone(),
         background_color="#060812",
         text_select=False,
         confirm_close=False,
     )
     api._window = window
     server.file_dialog_hook = make_file_dialog(window)
+    if native_gamepad:
+        from gamescope_hud import GamescopeGamepadBridge
+        gamepad_bridge = GamescopeGamepadBridge(window)
+        window.events.loaded += gamepad_bridge.start
+    if session.alone():
+        window.events.loaded += report_ready
+
+    if sys.platform.startswith("linux"):
+        try:
+            from gi.repository import GLib
+            GLib.set_prgname(os.environ.get("FLATPAK_ID") or "org.feyora.Launcher")    # cosi' GNOME trova l'icona per il dock
+        except Exception:
+            logging.exception("Nome dell'applicazione non impostato")
+        try:
+            allow_sound_at_startup(f"http://{server.HOST}:{port}/")
+        except Exception:
+            logging.exception("Audio all'avvio non autorizzato: partira' al primo comando")
 
     try:
-        webview.start(gui="edgechromium", debug=False)
+        webview.start(gui="edgechromium" if sys.platform == "win32" else "gtk", debug=False)
     finally:
+        if gamepad_bridge:
+            gamepad_bridge.stop()
         if widget_service:
             widget_service.close()
-    try:
-        manager.set_enabled(False)
-    except Exception:
-        logging.exception("Impossibile arrestare FEYORA HUD alla chiusura del launcher")
+        if fullscreen_windows:
+            fullscreen_windows.close()
+    if manager:
+        try:
+            manager.set_enabled(False)
+        except Exception:
+            logging.exception("Impossibile arrestare FEYORA HUD alla chiusura del launcher")
     srv.should_exit = True
     return 0
 

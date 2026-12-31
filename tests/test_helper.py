@@ -1,0 +1,352 @@
+"""FEYORA Helper: la pagina sul telefono, la sessione, il telecomando su Linux e il firewall."""
+import io
+import ipaddress
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.parse
+from unittest.mock import MagicMock, patch
+
+import requests
+from PIL import Image
+
+import gamescope_discord
+import helper_firewall
+import helper_page
+import server
+
+LAN = ipaddress.ip_network("192.168.1.0/24")
+
+
+def page(language="it", **changes):
+    options = {
+        "accent": "feyora", "accounts": {"steam": "local", "epic": "local", "xbox": "nexus"},
+        "files": server.EMU_HELPER_FILES, "remote": False, "remote_available": True,
+        "statuses": {kind: {"state": "missing", "detail": "dettaglio", "detail_en": "detail"}
+                     for kind in server.EMU_HELPER_FILES}}
+    return helper_page.render("gettone", language, **{**options, **changes})
+
+
+class PageTests(unittest.TestCase):
+    def test_says_when_no_sign_in_is_needed(self):
+        text = page()
+        self.assertEqual(text.count("non serve accedere"), 2)
+        self.assertIn("facoltativo", text)
+        self.assertIn("no sign-in needed", page("en-US,en;q=0.9"))
+
+    def test_needs_nothing_from_outside(self):
+        text = page()
+        self.assertNotRegex(text, r'(?:src|srcset)="(?!data:)')
+        self.assertNotRegex(text, r"url\((?!data:)")
+        self.assertIn("data:image/png;base64,", text)
+        self.assertIn("data:font/woff2;base64,", text)
+
+    def test_opens_on_the_requested_section_but_a_sign_in_wins(self):
+        self.assertIn('"section": "files"', page(section="files"))
+        self.assertIn('"section": "remote"', page(section="qualcosa"))
+        self.assertIn('"section": "accounts"', page(remote_available=False))
+        self.assertIn('"section": "accounts", "forced": true',
+                      page(section="files", message="Fatto"))
+
+    def test_photos_are_loaded_only_from_feyora_and_names_are_escaped(self):
+        name = 'Uno & "due" 100%?_2026-01-02_10-11-12.png'
+        text = page(photos=[{"name": name, "game": 'Uno & "due"', "taken": 0, "size": 9}])
+        address = "/photo/" + urllib.parse.quote(name, safe="") + "/gettone"
+        self.assertIn(f'src="{address}?small=1"', text)
+        self.assertIn(f'href="{address}?download=1"', text)
+        self.assertNotIn('"due" 100', text)
+        self.assertIn("Nessuna cattura", page())
+        self.assertIn('href="/backup/gettone"', page())
+
+    def test_messages_cannot_inject_markup(self):
+        text = page(message="</script><script>alert(1)</script>", failed=True)
+        self.assertNotIn("<script>alert(1)", text)
+        self.assertIn('class="notice bad"', text)
+
+    def test_without_the_overlay_explains_how_to_get_the_remote(self):
+        text = page(remote_available=False, remote=True)
+        self.assertIn("Impostazioni → HUD", text)
+        self.assertNotIn('id="pad"', text)
+        self.assertIn('"remote": false', text)
+
+    def test_linux_page_never_mentions_windows(self):
+        for state in ("nexus", "signin", "missing"):
+            self.assertNotIn("Windows", page(accounts={"steam": "none", "epic": "none", "xbox": state}))
+
+
+class SessionTests(unittest.TestCase):
+    """Una sessione vera, sul solo computer locale."""
+
+    def setUp(self):
+        self.overlay = MagicMock(**{"has_overlay.return_value": True})
+        for target, name, value in (
+                (server, "_steam_lan_address", lambda: ("127.0.0.1", ipaddress.ip_network("127.0.0.0/8"))),
+                (server, "hud_controller", self.overlay), (helper_firewall, "PORT", 0),
+                (helper_firewall, "blocker", lambda *_: None),
+                (server.steam_local, "available", lambda _folder: True)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(server._steam_pair_stop)
+
+    def start(self, **payload):
+        answer = server.steam_setup_start(payload)
+        self.base, _separator, self.token = answer["url"].replace("/connect/", "|").partition("|")
+        return answer
+
+    def post(self, path, body=None):
+        return requests.post(f"{self.base}{path}/{self.token}", json=body or {}, timeout=5)
+
+    def test_the_same_qr_stays_valid_and_survives_the_closed_window(self):
+        first = self.start(section="files")
+        self.assertEqual(self.start(section="accounts")["url"], first["url"])
+        self.assertFalse(server.steam_setup_status()["seen"])
+        response = requests.get(first["url"], timeout=5)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("img-src 'self' data:;", response.headers["Content-Security-Policy"])
+        self.assertTrue(server.steam_setup_status()["seen"])
+        self.assertTrue(server.steam_setup_stop()["kept"])
+        self.assertEqual(requests.get(first["url"], timeout=5).status_code, 200)
+        self.assertEqual(self.post("/session/end").status_code, 200)
+        deadline = time.time() + 5
+        while server.steam_setup_status()["status"] != "stopped" and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(server.steam_setup_status(), {"status": "stopped"})
+
+    def test_closing_the_window_ends_a_session_nobody_used(self):
+        self.start()
+        self.assertFalse(server.steam_setup_stop()["kept"])
+        self.assertEqual(server.steam_setup_status(), {"status": "stopped"})
+
+    def test_use_extends_the_session_only_up_to_the_limit(self):
+        self.start()
+        pair = server._steam_setup
+        pair["expires"] = time.time() + 5
+        requests.get(f"{self.base}/connect/{self.token}", timeout=5)
+        self.assertGreater(pair["expires"], time.time() + 500)
+        pair["started"] = time.time() - server.HELPER_MAX_SECONDS + 3
+        pair["expires"] = time.time() + 1
+        requests.get(f"{self.base}/connect/{self.token}", timeout=5)
+        self.assertLess(pair["expires"], time.time() + 10)
+
+    def test_a_new_session_can_reuse_the_same_port(self):
+        self.start()
+        port = server._steam_setup["port"]
+        requests.get(f"{self.base}/connect/{self.token}", timeout=5)
+        server._steam_setup["status"] = "complete"
+        with patch.object(helper_firewall, "PORT", port):
+            self.start()
+        self.assertEqual(server._steam_setup["port"], port)
+        self.assertEqual(server._steam_setup["status"], "waiting")
+
+    def test_a_wrong_token_opens_nothing(self):
+        self.start()
+        self.assertEqual(requests.get(f"{self.base}/connect/altro", timeout=5).status_code, 404)
+        self.assertFalse(server.steam_setup_status()["seen"])
+
+    def test_photos_reach_the_phone_whole_or_small(self):
+        name = "Gioco_2026-01-02_10-11-12.png"
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(server.screenshots, "folder", return_value=folder):
+            Image.new("RGB", (1920, 1080), "red").save(os.path.join(folder, name))
+            answer = self.start(section="photos")
+            self.assertIn(f"/photo/{name}/{self.token}", requests.get(answer["url"], timeout=5).text)
+            whole = requests.get(f"{self.base}/photo/{name}/{self.token}?download=1", timeout=5)
+            self.assertIn("attachment", whole.headers["Content-Disposition"])
+            self.assertEqual(Image.open(io.BytesIO(whole.content)).size, (1920, 1080))
+            small = requests.get(f"{self.base}/photo/{name}/{self.token}?small=1", timeout=5)
+            self.assertEqual(Image.open(io.BytesIO(small.content)).size, (640, 360))
+            for path in (f"altra.png/{self.token}", f"{name}/altro", f"..%2F{name}/{self.token}"):
+                self.assertEqual(requests.get(f"{self.base}/photo/{path}", timeout=5).status_code, 404)
+
+    def test_the_backup_is_saved_and_restored_from_the_phone(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(server, "DATA_FILE", os.path.join(folder, "dati.json")), \
+             patch.object(server, "_follow_play"), patch.object(server.discord_activity, "configure"):
+            data = server.load_data()
+            data["settings"]["sgdb_key"], data["favorites"] = "chiave", ["a"]
+            server.save_data(data)
+            self.start(section="files")
+            saved = requests.get(f"{self.base}/backup/{self.token}", timeout=5)
+            self.assertIn("FEYORA-backup-", saved.headers["Content-Disposition"])
+            self.assertEqual(requests.get(f"{self.base}/backup/altro", timeout=5).status_code, 404)
+            os.unlink(server.DATA_FILE)
+
+            restore = lambda body, token=self.token, **headers: requests.post(      # noqa: E731
+                f"{self.base}/backup/restore/{token}", data=body, headers=headers, timeout=5)
+            self.assertEqual(restore(saved.content, "altro").status_code, 404)
+            wrong = restore(b"ciao", **{"Accept-Language": "en"})
+            self.assertEqual((wrong.status_code, wrong.json()["detail"]),
+                             (400, "This file is not a FEYORA backup."))
+            with patch.object(server.settings_backup, "MAX_BYTES", 10):
+                self.assertEqual(restore(saved.content).status_code, 413)
+            self.assertEqual(server.steam_setup_status()["restored"], 0)
+            # I browser dei telefoni nascondono l'origine: basta il codice del QR.
+            self.assertEqual(restore(saved.content, Origin="null").status_code, 200)
+            self.assertEqual(server.steam_setup_status()["restored"], 1)
+            data = server.load_data()
+            self.assertEqual((data["settings"]["sgdb_key"], data["favorites"]), ("chiave", ["a"]))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Su Windows non passa dall'overlay")
+    def test_phone_gestures_reach_the_overlay_until_the_session_ends(self):
+        self.start()
+        move = {"type": "mouse_move", "dx": 5, "dy": -3}
+        self.assertEqual(self.post("/remote/input", move).status_code, 403)
+        self.assertEqual(self.post("/remote/enable").status_code, 200)
+        self.assertEqual(self.post("/remote/input", move).status_code, 200)
+        self.assertEqual(self.post("/remote/input", {"type": "start"}).status_code, 400)
+        server._steam_pair_stop()
+        self.assertEqual([call.args[0] for call in self.overlay.remote.call_args_list],
+                         [{"type": "start"}, move, {"type": "stop"}])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Su Windows non passa dall'overlay")
+    def test_remote_is_refused_without_the_overlay(self):
+        self.overlay.has_overlay.return_value = False
+        self.start()
+        response = self.post("/remote/enable")
+        self.assertEqual(response.status_code, 501)
+        self.assertIn("overlay", response.json()["detail"])
+
+    def test_a_refused_password_gives_the_command_to_type(self):
+        self.start()
+        with patch.object(helper_firewall, "blocker", return_value="ufw"), \
+             patch.object(helper_firewall, "allow", return_value=False):
+            response = server.helper_open_firewall()
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("sudo ufw allow from 127.0.0.0/8", json.loads(response.body)["command"])
+
+
+class PhoneMouseTests(unittest.TestCase):
+    def setUp(self):
+        self.x11 = MagicMock(**{
+            "center_pointer.return_value": 1080, "cardinals.return_value": [7],
+            "size.return_value": (1280, 720), "pointer.return_value": (30, 40)})
+        self.mouse = gamescope_discord.PadMouse(self.x11, start=False)
+        self.places = []
+        self.mouse.on_move = self.places.append
+
+    def test_shows_the_pointer_only_while_the_phone_drives_it(self):
+        self.mouse.remote({"type": "start"})
+        self.mouse.remote({"type": "mouse_move", "dx": 4, "dy": 9})
+        self.x11.center_pointer.assert_called_once()
+        self.x11.move_pointer.assert_called_once_with(4, 9)
+        self.assertEqual(self.places[-1], (30, 40, 1280, 720, False))
+        self.mouse.remote({"type": "stop"})
+        self.assertIsNone(self.places[-1])
+
+    def test_releases_what_the_phone_left_pressed(self):
+        self.mouse.remote({"type": "start"})
+        self.mouse.remote({"type": "mouse_button", "button": "left", "down": True})
+        self.mouse.remote({"type": "stop"})
+        self.assertEqual([call.args for call in self.x11.fake_button.call_args_list],
+                         [(1, True), (1, False)])
+
+    def test_every_allowed_key_can_be_pressed(self):
+        self.assertEqual(set(self.mouse.REMOTE_KEYS), set(server._REMOTE_KEY_CODES))
+        self.mouse.remote({"type": "key", "key": "ENTER"})
+        self.x11.fake_key.assert_called_once_with(0xFF0D)
+        self.mouse.remote({"type": "type_text", "text": "è!"})
+        self.assertEqual([call.args[0] for call in self.x11.fake_text.call_args_list], ["è", "!"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Overlay solo su Linux")
+    def test_a_broken_line_does_not_stop_the_remote(self):
+        import gamescope_overlay
+        mouse = MagicMock()
+        with self.assertLogs(level="ERROR"):
+            receiver, sender = os.pipe()
+            os.write(sender, 'non json\n{"type": "type_text", "text": "è"}\n{"type"'.encode())
+            os.write(sender, b': "stop"}\n')
+            os.close(sender)
+            gamescope_overlay._follow_remote(gamescope_overlay._lines(receiver), mouse)
+            os.close(receiver)
+        self.assertEqual([call.args[0] for call in mouse.remote.call_args_list],
+                         [{"type": "type_text", "text": "è"}, {"type": "stop"}])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "solo Linux")
+    def test_a_launched_game_is_followed_and_not_taken_for_a_gesture(self):
+        import gamescope_overlay
+        mouse, launched = MagicMock(), MagicMock()
+        gamescope_overlay._follow_remote(['{"type": "launch"}'], mouse, {"launch": launched})
+        launched.assert_called_once_with()
+        mouse.remote.assert_not_called()
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Solo Linux")
+class FirewallTests(unittest.TestCase):
+    TUPLE = "### tuple ### {} {} 0.0.0.0/0 any {} in comment=46\n"
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        for target, name, value in (
+                (helper_firewall.host, "system_path", lambda path: self.folder.name + path),
+                (helper_firewall.host, "which", lambda _name: None),
+                (helper_firewall, "_opened", set())):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(helper_firewall.host, "run")
+        self.run_command = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, enabled="yes", rules="", policy="DROP"):
+        for path, text in (("etc/ufw/ufw.conf", f"ENABLED={enabled}\n"), ("etc/ufw/user.rules", rules),
+                           ("etc/default/ufw", f'DEFAULT_INPUT_POLICY="{policy}"\n')):
+            path = os.path.join(self.folder.name, path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as file:
+                file.write(text)
+
+    def test_no_firewall_means_nothing_to_ask(self):
+        self.assertIsNone(helper_firewall.blocker(28470, LAN))
+        self.write(enabled="no")
+        self.assertIsNone(helper_firewall.blocker(28470, LAN))
+        self.write(policy="ACCEPT")
+        self.assertIsNone(helper_firewall.blocker(28470, LAN))
+
+    def test_reads_the_rules_already_there(self):
+        for rule, blocked in (
+                (("allow tcp", "28470", "192.168.1.0/24"), False),
+                (("allow any", "any", "192.168.0.0/16"), False),
+                (("allow tcp", "28000:29000", "0.0.0.0/0"), False),
+                (("allow tcp", "22,80", "0.0.0.0/0"), True),
+                (("allow udp", "28470", "0.0.0.0/0"), True),
+                (("deny tcp", "28470", "0.0.0.0/0"), True),
+                (("allow tcp", "28470", "10.0.0.0/8"), True)):
+            with self.subTest(rule=rule):
+                self.write(rules=self.TUPLE.format(*rule))
+                self.assertEqual(helper_firewall.blocker(28470, LAN), "ufw" if blocked else None)
+
+    def test_opens_only_this_port_and_only_for_the_home_network(self):
+        self.write()
+        self.run_command.return_value = subprocess.CompletedProcess((), 0, "", "")
+        self.assertTrue(helper_firewall.allow(28470, LAN))
+        command = self.run_command.call_args.args[0]
+        self.assertEqual(command[:11], ("pkexec", "ufw", "allow", "from", "192.168.1.0/24", "to",
+                                        "any", "port", "28470", "proto", "tcp"))
+        self.assertIsNone(helper_firewall.blocker(28470, LAN))      # non lo richiede piu'
+
+    def test_a_closed_password_window_changes_nothing(self):
+        self.write()
+        self.run_command.return_value = subprocess.CompletedProcess((), 126, "", "dismissed")
+        self.assertFalse(helper_firewall.allow(28470, LAN))
+        self.assertEqual(helper_firewall.blocker(28470, LAN), "ufw")
+
+    def test_firewalld_is_opened_now_and_for_the_next_start(self):
+        answers = lambda command, **_options: subprocess.CompletedProcess(      # noqa: E731
+            command, 1 if "--query" in " ".join(command) else 0, "", "")
+        self.run_command.side_effect = answers
+        with patch.object(helper_firewall.host, "which", return_value="/usr/bin/firewall-cmd"):
+            self.assertEqual(helper_firewall.blocker(28470, LAN), "firewalld")
+            self.assertTrue(helper_firewall.allow(28470, LAN))
+        added = [call.args[0] for call in self.run_command.call_args_list
+                 if "--add-rich-rule" in " ".join(call.args[0])]
+        self.assertEqual(["--permanent" in command for command in added], [True, False])
+
+
+if __name__ == "__main__":
+    unittest.main()

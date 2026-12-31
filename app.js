@@ -1089,7 +1089,8 @@ const THEMES = [['nexus', 'Nexus'], ['obsidian', 'Obsidian'], ['xbox', 'Xbox Mod
 // ================================================================ IMPOSTAZIONI
 const COUNTRY_CODES = ['IT', 'DE', 'FR', 'ES', 'PT', 'GB', 'IE', 'NL', 'BE', 'AT', 'CH', 'PL', 'SE', 'NO', 'DK', 'FI', 'TR', 'US', 'CA', 'MX', 'BR', 'AR', 'CL', 'AU', 'JP', 'KR'];
 const PCT = (arr) => arr.map((v) => [v, `${v}%`]);
-const GLYPHS = { xbox: { A: 'A', B: 'B', X: 'X', Y: 'Y' }, ps: { A: '✕', B: '○', X: '□', Y: '△' } };
+const GLYPHS = { xbox: { A: 'Ⓐ', B: 'Ⓑ', X: 'Ⓧ', Y: 'Ⓨ' }, ps: { A: '✕', B: '○', X: '□', Y: '△' } };
+const KEY_LABELS = { xbox: { A: 'A', B: 'B', X: 'X', Y: 'Y' }, ps: { A: '✕', B: '○', X: '□', Y: '△' } };
 let setCatId = 'general';
 let resetArmed = null;
 let sysInfo = null;
@@ -1105,11 +1106,11 @@ function setPath(o, p, v) {
 
 function glyphify(str) {
   const g = GLYPHS[settings.glyphs] || GLYPHS.xbox;
-  return str.replace(/\[([ABXY])\]/g, (m, k) => `[${g[k]}]`);
+  return str.replace(/\[([ABXY])\]/g, (m, k) => g[k]);
 }
 
 function applyGlyphs() {
-  const g = GLYPHS[settings.glyphs] || GLYPHS.xbox;
+  const g = KEY_LABELS[settings.glyphs] || KEY_LABELS.xbox;
   ['A', 'B', 'X', 'Y'].forEach((k) => document.querySelectorAll('.kb-' + k.toLowerCase()).forEach((el) => { el.textContent = g[k]; }));
 }
 

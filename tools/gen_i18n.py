@@ -38,7 +38,7 @@ js = f"""// GENERATO da tools/gen_i18n.py: non modificare a mano (modifica tools
     t(key, vars) {{
       let s = (DICT[this.lang] && DICT[this.lang][key]) || DICT.en[key] || DICT.it[key] || key;
       if (vars) for (const k in vars) s = s.split('{{' + k + '}}').join(vars[k]);
-      return this.post ? this.post(s) : s;
+      return s;
     }},
     setLang(code) {{
       this.lang = DICT[code] ? code : 'it';
@@ -47,7 +47,7 @@ js = f"""// GENERATO da tools/gen_i18n.py: non modificare a mano (modifica tools
     }},
     // applica le traduzioni agli elementi statici marcati con data-i18n*
     apply(root) {{
-      root.querySelectorAll('[data-i18n]').forEach((el) => {{ el.textContent = this.t(el.dataset.i18n); }});
+      root.querySelectorAll('[data-i18n]').forEach((el) => {{ PadIcons.write(el, this.t(el.dataset.i18n)); }});
       root.querySelectorAll('[data-i18n-ph]').forEach((el) => {{ el.placeholder = this.t(el.dataset.i18nPh); }});
       root.querySelectorAll('[data-i18n-title]').forEach((el) => {{ el.title = this.t(el.dataset.i18nTitle); }});
       root.querySelectorAll('[data-i18n-aria]').forEach((el) => {{ el.setAttribute('aria-label', this.t(el.dataset.i18nAria)); }});

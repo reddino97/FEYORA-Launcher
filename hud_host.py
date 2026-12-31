@@ -549,13 +549,13 @@ def run():
                 activate_action()
             return 0
         if msg == WM_TIMER and wparam == 42 and visible:
-            elapsed = (time.monotonic() - animation_started) * 50
+            elapsed = (time.monotonic() - animation_started) * (55 if closing else 40)
             animation_step = max(0, animation_from - elapsed) if closing else min(animation_from + elapsed, 10)
             progress = animation_step / 10
-            current_y = y + int((height + 16) * (1 - progress) ** 3)
+            current_y = y + int(28 * (1 - progress) ** 3)
             user32.SetWindowPos(panel_hwnd, HWND_TOPMOST, x, current_y, width, height,
                                 SWP_NOACTIVATE | SWP_SHOWWINDOW)
-            user32.SetLayeredWindowAttributes(panel_hwnd, 0, round(255 * progress), LWA_ALPHA)
+            user32.SetLayeredWindowAttributes(panel_hwnd, 0, round(246 * progress), LWA_ALPHA)
             user32.SetLayeredWindowAttributes(dim_hwnd, 0, round(105 * progress), LWA_ALPHA)
             if closing and animation_step <= 0:
                 user32.KillTimer(hwnd, 42)
@@ -1079,7 +1079,7 @@ def run():
         if region and not user32.SetWindowRgn(panel_hwnd, region, False):
             gdi32.DeleteObject(region)
         user32.SetLayeredWindowAttributes(panel_hwnd, 0, 0, LWA_ALPHA)
-        user32.SetWindowPos(panel_hwnd, HWND_TOPMOST, px, py + panel_h + 16, panel_w, panel_h,
+        user32.SetWindowPos(panel_hwnd, HWND_TOPMOST, px, py + 28, panel_w, panel_h,
                             SWP_SHOWWINDOW)
         visible = True
         closing = False

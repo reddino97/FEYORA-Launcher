@@ -130,6 +130,31 @@ class ImageCacheTests(unittest.TestCase):
             self.assertLessEqual(resized.width, 600)
             self.assertLessEqual(resized.height, 800)
 
+    def test_images_fill_the_requested_box_and_are_never_enlarged(self):
+        from PIL import Image
+        def size(box):
+            source = BytesIO()
+            Image.new("RGB", (600, 900)).save(source, "PNG")
+            with Image.open(BytesIO(server._resize_image(source.getvalue(), (600, 800), box)[0])) as image:
+                return image.size
+        self.assertEqual(server._image_box(200, 263), (208, 272))
+        self.assertIsNone(server._image_box(0, 10))
+        self.assertEqual(size((208, 272)), (208, 312))
+        self.assertEqual(size((1600, 1600)), (600, 900))
+
+    def test_sharper_version_is_tried_first(self):
+        steam = "https://cdn.cloudflare.steamstatic.com/steam/apps/1/library_600x900.jpg"
+        self.assertEqual(server._image_sources(steam),
+                         [steam.replace("900.jpg", "900_2x.jpg"), steam])
+        self.assertEqual(server._image_sources("https://images.igdb.com/a/t_cover_big/x.jpg")[0],
+                         "https://images.igdb.com/a/t_1080p/x.jpg")
+        self.assertEqual(server._image_sources("https://example.com/library_600x900.jpg"),
+                         ["https://example.com/library_600x900.jpg"])
+        with patch.object(server, "_fetch_image",
+                          side_effect=[server.requests.HTTPError(), (b"x", "webp")]) as fetch:
+            self.assertEqual(server._fetch_cached_image(steam, (1, 1)), (b"x", "webp"))
+        self.assertEqual(fetch.call_args.args[0], steam)
+
     def test_private_image_hosts_are_rejected(self):
         with self.assertRaises(ValueError):
             server._validate_public_image_url("http://127.0.0.1:8000/private")

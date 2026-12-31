@@ -1,9 +1,9 @@
+import asyncio
 import os
 import re
 import sys
 import time
 import json
-import html
 import socket
 import secrets
 import shutil
@@ -16,24 +16,53 @@ import tempfile
 import threading
 import zipfile
 import io
+import logging
 from html.parser import HTMLParser
 from typing import Optional, List, Dict, Any
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Body, Query, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 import uvicorn
 import requests
 import psutil
 import segno
 import ipaddress
 
+import artwork
+import image_search
+import installs
+import desktop_apps
+import game_mode
+import helper_firewall
+import helper_page
+import host
 import paths
 import download_progress
+import emulator_setup
+import emulators_linux
 import scanner
+import native_stores
+import discord_presence
+import keep_awake
+import launch_options
+import legacy_frame
+import launch_state
+import playtime_tracker
+import prism_local
+import proton_tools
+import rom_library
+import screenshots
+import session
+import settings_backup
 import epic_account
+import epic_local
 import sgdb
+import steam_appinfo
+import steam_local
 import store
+import themes
+import xbox_library
 import discord_social
 from cache_manager import cache_manager, memory_manager
 
@@ -57,6 +86,7 @@ DATA_LOCK = threading.RLock()
 
 DEFAULT_DATA = {
     "favorites": [],
+    "hidden_games": [],
     "playtime": {},
     "last_played": {},
     "custom_covers": {},
@@ -66,10 +96,11 @@ DEFAULT_DATA = {
         "sfx": True,
         "rumble": True,
         "hide_launcher": False,
-        "platforms": {"steam": True, "epic": True},
+        "platforms": {"steam": True, "epic": True, "nexus": True},
         "nick": "Giocatore 1",
         "avatar": 0,
-        "theme": "nexus",
+        "theme": themes.DEFAULT_THEME,
+        "accent": themes.DEFAULT_ACCENT,
         "lang": "it",
         "sort": "recent",
         "show_emu": True,
@@ -86,20 +117,29 @@ DEFAULT_DATA = {
             "retroarch": {"emulator": "retroarch", "games_dir": "", "core": ""},
         },
         "ui_scale": 100,
-        "tile_layout": "landscape",
+        "tile_layout": "portrait",
         "reduce_motion": False,
         "show_backdrop": True,
         "backdrop_strength": 100,
         "widgets": {"spotify": True, "links": True, "telemetry": True},
         "glyphs": "xbox",
         "sfx_volume": 70,
+        "sfx_style": "feyora",
+        "hud_sfx": True,
+        "music_track": "home-ambience",
         "rumble_strength": 100,
+        "virtual_keyboard": True,
+        "keep_awake": True,
+        "update_check": True,
         "start_fullscreen": True,
         "hud_enabled": False,
         "hud_mode": "native",
         "hud_keyboard_shortcut": "ctrl_alt_f10",
         "hud_controller_combo": "start_select",
         "magpie_games": [],
+        "discord_presence": False,
+        "discord_autostart": False,
+        "onboarding_version": "",
         "store_country": "IT",
         "store_enabled": {"steam": True, "epic": True, "xbox": True},
         "store_favorites": [],
@@ -125,6 +165,7 @@ def load_data() -> Dict[str, Any]:
             for k, v in DEFAULT_DATA.items():
                 if k not in data:
                     data[k] = json.loads(json.dumps(v))
+            moved = isinstance(data["settings"], dict) and themes.migrate(data["settings"])
             legacy_sgdb = data.get("sgdb_cache")
             if isinstance(legacy_sgdb, dict) and legacy_sgdb:
                 for game_id, artwork in legacy_sgdb.items():
@@ -138,7 +179,7 @@ def load_data() -> Dict[str, Any]:
                         cache_manager.put("Metadata", f"sgdb-art:{game_id}", artwork, ttl=ttl)
             # Older versions kept this reconstructible metadata beside settings.
             data["sgdb_cache"] = {}
-            if isinstance(legacy_sgdb, dict) and legacy_sgdb:
+            if moved or isinstance(legacy_sgdb, dict) and legacy_sgdb:
                 save_data(data)
             return data
         except Exception as e:
@@ -165,9 +206,9 @@ def save_data(data: Dict[str, Any]):
                 except OSError:
                     pass
 
-def _open_uri(uri):
-    """Apre un URI/URL chiedendo a Windows di mostrare l'app in primo piano."""
-    if hasattr(os, "startfile"):
+def _open_uri(uri, foreground=True):
+    """Open a URI, optionally keeping the current foreground window active."""
+    if sys.platform == "win32" and hasattr(os, "startfile"):
         import ctypes
         from ctypes import wintypes
 
@@ -175,25 +216,208 @@ def _open_uri(uri):
         shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
                                           wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
         shell32.ShellExecuteW.restype = ctypes.c_void_p
-        # Consente al processo avviato dal gesto del gamepad di prendere il foreground.
         user32 = ctypes.windll.user32
-        user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
-        user32.AllowSetForegroundWindow.restype = wintypes.BOOL
-        user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
-        result = shell32.ShellExecuteW(None, "open", str(uri), None, None, 5)  # SW_SHOW
+        if foreground:
+            user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+            user32.AllowSetForegroundWindow.restype = wintypes.BOOL
+            user32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
+        result = shell32.ShellExecuteW(None, "open", str(uri), None, None,
+                                       5 if foreground else 4)  # SW_SHOW / SW_SHOWNOACTIVATE
         if int(result or 0) <= 32:
             raise OSError(f"ShellExecuteW non ha aperto l'URI (codice {int(result or 0)})")
+    elif sys.platform.startswith("linux"):
+        host.popen(["xdg-open", str(uri)], close_fds=True)
     else:
-        if not webbrowser.open(uri, new=2, autoraise=True):
+        if not webbrowser.open(uri, new=2, autoraise=foreground):
             raise OSError("Nessun browser ha accettato l'URI")
 
 def _start_file(path):
     """Avvia un .exe/.lnk/.bat scelto dall'utente (ShellExecute: gestisce anche l'elevazione)."""
     cwd = os.path.dirname(path) or None
+    if not hasattr(os, "startfile"):
+        host.popen([path], cwd=cwd, shell=False)
+        return
     try:
         os.startfile(path, cwd=cwd)
     except TypeError:
         os.startfile(path)
+
+
+def _start_nexus_game(game):
+    host.popen(_nexus_game_command(game), close_fds=True)
+
+
+def _nexus_game_command(game):
+    game_id = game.get("nexus_game_id")
+    profile = scanner._nexus_profile_dir()
+    if (
+        game.get("source") != "Nexus"
+        or not scanner._nexus_game_id(game_id)
+        or game.get("id") != f"nexus_{game_id}"
+        or game.get("nexus_profile") != str(profile)
+    ):
+        raise OSError("Installazione Nexus non valida o non più disponibile.")
+    command = scanner.nexus_launch_command(profile, game_id)
+    if not command:
+        raise OSError("Nexus Launcher non trovato: reinstallalo o aprilo una volta.")
+    return command
+
+
+def _gamescope_layer_directory():
+    candidates = [
+        os.environ.get("FEYORA_GAMESCOPE_LAYER_DIR"),
+        os.path.join(os.path.dirname(sys.executable), "gamescope-vulkan"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                     "build", "gamescope-vulkan"),
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isfile(os.path.join(
+                candidate, "libfeyora_gamescope_hud.so")) and os.path.isfile(
+                    os.path.join(candidate, "libfeyora_gamescope_glx.so")) and os.path.isfile(
+                        os.path.join(candidate, "VK_LAYER_FEYORA_gamescope_hud.json")):
+            return candidate
+    raise RuntimeError(
+        "Renderer Gamescope FEYORA non trovato. Ricompila il layer o verifica "
+        "FEYORA_GAMESCOPE_LAYER_DIR.")
+
+
+def _gamescope_resolution_arguments():
+    """Risoluzione del monitor principale (non dell'intero desktop) per Gamescope."""
+    try:
+        result = host.run(["xrandr", "--current"], capture_output=True,
+                          text=True, timeout=3, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    monitors = re.findall(
+        r"^\S+ connected (primary )?([1-9]\d*)x([1-9]\d*)\+", result.stdout, re.M)
+    if not monitors:
+        logging.warning("Risoluzione del monitor non rilevata: Gamescope usa il suo default.")
+        return []
+    _primary, width, height = next((item for item in monitors if item[0]), monitors[0])
+    return ["-w", width, "-h", height]
+
+
+def _gamescope_game_command(command, base_environment=None):
+    # Dentro una sessione Gamescope l'overlay c'e' gia': niente Gamescope annidati.
+    if session.gamescope():
+        return command, None
+
+    gamescope_executable = host.which("gamescope")
+    if not gamescope_executable:
+        raise RuntimeError("Gamescope non è installato o non è nel PATH.")
+    layer_directory = _gamescope_layer_directory()
+
+    layer_name = "VK_LAYER_FEYORA_gamescope_hud"
+
+    def append_env_value(value, existing):
+        entries = existing.split(os.pathsep)
+        if value not in entries:
+            entries.insert(0, value)
+        return os.pathsep.join(entry for entry in entries if entry)
+
+    add_layer_path = append_env_value(
+        layer_directory, os.environ.get("VK_ADD_LAYER_PATH", ""))
+    layers = os.environ.get("VK_INSTANCE_LAYERS", "").split(os.pathsep)
+    if layer_name not in layers:
+        layers.append(layer_name)
+    instance_layers = os.pathsep.join(layer for layer in layers if layer)
+    preload = append_env_value(
+        os.path.join(layer_directory, "libfeyora_gamescope_glx.so"),
+        os.environ.get("LD_PRELOAD", ""),
+    )
+    launch_env = dict(os.environ if base_environment is None else base_environment)
+    launch_env["FEYORA_GAMESCOPE_SESSION"] = "1"
+    state_path = os.environ.get("FEYORA_HUD_STATE_PATH")
+    if not state_path:
+        runtime_directory = host.runtime_directory()
+        if not runtime_directory:
+            raise RuntimeError("La sessione desktop Linux non espone XDG_RUNTIME_DIR.")
+        state_path = os.path.join(runtime_directory, "feyora-vulkan-hud-state")
+    launch_env["FEYORA_HUD_STATE_PATH"] = state_path
+    launch_env["FEYORA_GAMESCOPE_HUD_LAYER"] = "1"
+
+    child_env_command = [
+        "env",
+        # Gamescope rimuove WAYLAND_DISPLAY, ma i toolkit ripiegano su wayland-0
+        # (il desktop) e la finestra uscirebbe da Gamescope. Vuota lo impedisce.
+        "WAYLAND_DISPLAY=",
+        f"VK_ADD_LAYER_PATH={add_layer_path}",
+        f"VK_INSTANCE_LAYERS={instance_layers}",
+        f"LD_PRELOAD={preload}",
+    ]
+    child_env_command.extend(command)
+    backend = os.environ.get("FEYORA_GAMESCOPE_BACKEND", "wayland")
+    return [
+        gamescope_executable, "--backend", backend, "-f",
+        *_gamescope_resolution_arguments(), "--",
+        *child_env_command,
+    ], launch_env
+
+
+def _steam_is_running_outside_gamescope():
+    if host.SANDBOXED:
+        return any(item.name().lower() in ("steam", "steam.sh")
+                   and host.has_environment(item.pid, "FEYORA_GAMESCOPE_SESSION=1") is False
+                   for item in host.psutil.process_iter())
+    proc_directory = "/proc"
+    try:
+        process_ids = os.listdir(proc_directory)
+    except OSError:
+        return False
+    for process_id in process_ids:
+        if not process_id.isdigit():
+            continue
+        process_directory = os.path.join(proc_directory, process_id)
+        try:
+            with open(os.path.join(process_directory, "comm"), encoding="utf-8") as file:
+                process_name = file.read().strip().lower()
+            if process_name not in ("steam", "steam.sh"):
+                continue
+            with open(os.path.join(process_directory, "environ"), "rb") as file:
+                environment = file.read().split(b"\0")
+        except OSError:
+            continue
+        if b"FEYORA_GAMESCOPE_SESSION=1" not in environment:
+            return True
+    return False
+
+
+def _start_game_process(command, *, hud_enabled=False, cwd=None,
+                        steam_launch=False, uri_launch=False, environment=None):
+    hud_warning = None
+    if sys.platform.startswith("linux") and hud_enabled and not session.legacy():
+        command, session_environment = _gamescope_game_command(command, environment)
+        environment = session_environment or environment
+        if steam_launch and _steam_is_running_outside_gamescope():
+            hud_warning = (
+                "Steam è già aperto fuori da Gamescope: il gioco parte comunque, "
+                "ma l’overlay FEYORA potrebbe non essere visibile."
+            )
+        elif uri_launch:
+            hud_warning = (
+                "Il launcher potrebbe inoltrare la richiesta a un processo già "
+                "aperto fuori da Gamescope; l’overlay FEYORA non è garantito."
+            )
+        logging.info("Avvio gioco tramite Gamescope per il renderer HUD FEYORA.")
+    if (sys.platform.startswith("linux") and hud_enabled and session.legacy()
+            and not (steam_launch or uri_launch)):
+        environment = legacy_frame.preload(environment)     # l'HUD nei giochi OpenGL
+    process_options = {"close_fds": True}
+    if cwd is not None:
+        process_options["cwd"] = cwd
+    if environment is not None:
+        process_options["env"] = environment
+    host.popen(command, **process_options)
+    return hud_warning
+
+
+def _add_playtime(game_id, seconds):
+    with DATA_LOCK:
+        data = load_data()
+        playtime = data.setdefault("playtime", {})
+        playtime[game_id] = round(float(playtime.get(game_id) or 0) + seconds / 3600, 4)
+        save_data(data)
+
 
 def _pretty_name(path):
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -205,20 +429,115 @@ def _pretty_name(path):
 # In-memory cache of scanned games
 cached_games: List[Dict[str, Any]] = []
 
+_library_lock = threading.Lock()
+_library_stamp = None       # file dei client all'ultima lettura
+_library_revision = 0       # cresce quando un gioco si aggiunge o sparisce
+
+
+def _library_contents():
+    return {(game["id"], game["name"], *sorted(
+        (item["id"], item["name"], item["version"], item["loader"])
+        for item in game.get("instances", ()))) for game in cached_games}
+
+
+def _library_changes():
+    """Rilegge i giochi solo se i client hanno toccato i loro file; ritorna la revisione."""
+    global _library_revision
+    with _library_lock:
+        if cached_games and scanner.install_stamp() != _library_stamp:
+            before = _library_contents()
+            refresh_games_cache()
+            if before != _library_contents():
+                _library_revision += 1
+        return _library_revision
+
+
 def refresh_games_cache():
-    global cached_games
+    global cached_games, _library_stamp
+    _library_stamp = scanner.install_stamp()    # prima: cio' che cambia intanto si rilegge dopo
     scanned = scanner.scan_all_games()
+    _apply_nexus_art(scanned)
+    _apply_steam_art(scanned, download=False)
     cached_games = scanned
     return cached_games
+
+
+def _steam_folder():
+    return scanner.get_steam_libraries()[0]
+
+
+def _apply_steam_art(games, download):
+    """I giochi Steam recenti hanno copertine a un indirizzo che va chiesto al catalogo."""
+    games = [game for game in games if game.get("category") == "steam" and game.get("appid")]
+    found = steam_local.details([game["appid"] for game in games], download) if games else {}
+    for game in games:
+        art = found.get(str(game["appid"])) or {}
+        game["poster_url"] = art.get("cover") or game["poster_url"]
+        game["banner_url"] = art.get("background") or game["banner_url"]
+
+
+def _apply_nexus_art(games):
+    """Mette le immagini gia' in cache e ritorna gli ID prodotto ancora da cercare."""
+    missing = set()
+    for game in games:
+        products = game.get("nexus_products") or []
+        found = [cache_manager.get("Metadata", f"nexus-art:{product}") for product in products]
+        missing.update(product for product, art in zip(products, found) if art is None)
+        game_art = [art for art in found if art]
+        for field, name in (("poster_url", "cover"), ("banner_url", "background")):
+            if not game.get(field):
+                game[field] = next((art[name] for art in game_art if art.get(name)), None)
+    return sorted(missing)
+
+discord_activity = discord_presence.Presence(playtime_tracker.playing)
+
+
+def _follow_play():
+    """Un gioco e' partito o finito."""
+    discord_activity.wake()
+    keep_awake.update(playtime_tracker.playing() is not None
+                      and _settings_with_defaults(load_data()).get("keep_awake") is not False)
+
+
+playtime_tracker.on_change = _follow_play
+
+
+def _discord_inside():
+    """Dentro Gamescope Discord si apre in FEYORA, dove l'overlay lo mostra e lo comanda."""
+    return sys.platform.startswith("linux") and bool(
+        hud_controller) and hud_controller.has_overlay()
+
+
+def _wait_for_overlay(seconds=20):
+    deadline = time.monotonic() + seconds      # l'overlay parte poco dopo il server
+    while not _discord_inside() and time.monotonic() < deadline:
+        time.sleep(0.5)
+
+
+def _start_discord():
+    settings = _settings_with_defaults(load_data())
+    discord_activity.configure(settings.get("discord_presence"))
+    if settings.get("discord_autostart"):
+        try:
+            if session.has_overlay() and settings.get("hud_enabled"):
+                _wait_for_overlay()
+            if not discord_presence.running():
+                (discord_presence.open_here if _discord_inside()
+                 else discord_presence.open_client)(minimized=True)
+        except (OSError, subprocess.SubprocessError):
+            logging.exception("Discord non avviato insieme a FEYORA")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     refresh_games_cache()
     memory_manager.start()
+    threading.Thread(target=_start_discord, name="FeyoraDiscordStart", daemon=True).start()
     print(f"Startup complete: {len(cached_games)} games detected.")
     try:
         yield
     finally:
+        discord_activity.stop()
         memory_manager.stop()
 
 app = FastAPI(title="FEYORA Launcher", version="2.5.0", lifespan=lifespan)
@@ -227,7 +546,7 @@ app = FastAPI(title="FEYORA Launcher", version="2.5.0", lifespan=lifespan)
 @app.middleware("http")
 async def track_download(request: Request, call_next):
     tracked = {"/api/emu/install", "/api/emu/update", "/api/system/update-components",
-               "/api/system/update-start"}
+               "/api/system/update-start", "/api/proton/install"}
     key = request.headers.get("X-Feyora-Download", "")
     if request.method != "POST" or request.url.path not in tracked or not re.fullmatch(r"[a-zA-Z0-9-]{16,64}", key):
         return await call_next(request)
@@ -255,12 +574,36 @@ async def download_status(key: str):
 
 _IMAGE_PRESETS = {
     "cover": ("Covers", (600, 800)),
-    "background": ("Backgrounds", (1920, 1080)),
+    "background": ("Backgrounds", (2880, 1620)),
     "thumbnail": ("Thumbnails", (420, 280)),
     "store": ("Store", (520, 340)),
+    "screenshot": ("Thumbnails", (640, 640)),
 }
 _IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp"}
 _IMAGE_PROCESSING = threading.BoundedSemaphore(2)
+_IMAGE_VERSION = 3    # cambia quando cambia il modo di prepararle: quelle vecchie non si riusano
+
+
+def _image_box(width: int, height: int) -> tuple[int, int] | None:
+    """Misura da riempire, a passi di 16 pixel per non tenere troppe copie quasi uguali."""
+    if width <= 0 or height <= 0:
+        return None
+    return tuple(min(3840, max(64, -(-value // 16) * 16)) for value in (width, height))
+
+
+def _image_sources(url: str) -> list[str]:
+    """La stessa immagine in alta definizione, se il sito la offre, poi quella indicata.
+
+    Il file di Steam chiamato "600x900" in realta' e' 300x450: quello vero ha "_2x" nel nome.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    better = parsed.path
+    if host.endswith((".steamstatic.com", ".akamaihd.net")):
+        better = re.sub(r"/(library_600x900|library_hero)\.jpg$", r"/\1_2x.jpg", better)
+    elif host == "images.igdb.com":
+        better = re.sub(r"/t_(?:thumb|cover_small|cover_big)(?:_2x)?/", "/t_1080p/", better)
+    return [url] if better == parsed.path else [parsed._replace(path=better).geturl(), url]
 
 
 def _validate_public_image_url(url: str) -> str:
@@ -276,7 +619,9 @@ def _validate_public_image_url(url: str) -> str:
     return url
 
 
-def _resize_image(source: bytes | str, bounds: tuple[int, int]) -> tuple[bytes, str]:
+def _resize_image(source: bytes | str, bounds: tuple[int, int],
+                  box: tuple[int, int] | None = None) -> tuple[bytes, str]:
+    """Riduce entro `bounds`; con `box` alla misura che lo riempie, cosi' il browser non ricampiona."""
     import warnings
     from PIL import Image, ImageOps
 
@@ -284,20 +629,74 @@ def _resize_image(source: bytes | str, bounds: tuple[int, int]) -> tuple[bytes, 
     try:
         with _IMAGE_PROCESSING, warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            Image.MAX_IMAGE_PIXELS = 16_000_000
+            Image.MAX_IMAGE_PIXELS = 36_000_000       # uno sfondo 8K
             with Image.open(source_stream) as image:
                 image.seek(0)
                 image = ImageOps.exif_transpose(image)
+                alpha = "A" in image.getbands() or "transparency" in image.info
+                image = image.convert("RGBA" if alpha else "RGB")
+                if box:
+                    scale = max(box[0] / image.width, box[1] / image.height)
+                    bounds = tuple(max(1, round(side * min(1, scale))) for side in image.size)
                 image.thumbnail(bounds, Image.Resampling.LANCZOS)
-                image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
                 output = io.BytesIO()
-                image.save(output, format="WEBP", quality=82, method=4)
+                image.save(output, format="WEBP", quality=96, method=4)
                 return output.getvalue(), "webp"
     finally:
         source_stream.close()
 
 
-def _fetch_cached_image(url: str, bounds: tuple[int, int]) -> tuple[bytes, str]:
+def _fetch_cached_image(url: str, bounds: tuple[int, int],
+                        box: tuple[int, int] | None = None) -> tuple[bytes, str]:
+    *better, url = _image_sources(url)
+    for candidate in better:
+        try:
+            return _fetch_image(candidate, bounds, box)
+        except requests.HTTPError:    # quella grande non c'e': va bene la solita
+            pass
+    return _fetch_image(url, bounds, box)
+
+
+def _image_size(url: str) -> list[int] | None:
+    """[larghezza, altezza] della versione migliore, leggendone solo l'inizio."""
+    from PIL import Image, ImageFile
+
+    if url.startswith("/covers/"):
+        try:
+            with Image.open(os.path.join(COVERS_DIR, os.path.basename(url))) as image:
+                return list(image.size)
+        except (OSError, ValueError):
+            return None
+    size = cache_manager.get("Metadata", f"image-size:{url}")
+    for candidate in () if size else _image_sources(url):
+        parser = ImageFile.Parser()
+
+        def known(block):
+            parser.feed(block)
+            return parser.image is not None
+
+        try:
+            _download_image(candidate, known)
+        except (requests.RequestException, ValueError, OSError):
+            continue
+        if parser.image:
+            size = list(parser.image.size)
+            cache_manager.put("Metadata", f"image-size:{url}", size, ttl=30 * 86400)
+            break
+    return size
+
+
+def _fetch_image(url: str, bounds: tuple[int, int],
+                 box: tuple[int, int] | None = None) -> tuple[bytes, str]:
+    source = _download_image(url)
+    try:
+        return _resize_image(source, bounds, box)
+    except Exception as exc:
+        raise ValueError("Immagine corrotta o non decodificabile") from exc
+
+
+def _download_image(url: str, enough=None) -> bytes:
+    """Il file, solo da indirizzi pubblici. enough(blocco): True quando il resto non serve."""
     current = url
     source = bytearray()
     for _ in range(6):
@@ -321,29 +720,30 @@ def _fetch_cached_image(url: str, bounds: tuple[int, int]) -> tuple[bytes, str]:
                 source.extend(block)
                 if len(source) > 20 * 1024 * 1024:
                     raise ValueError("Immagine troppo grande")
-            break
-    else:
-        raise ValueError("Troppi reindirizzamenti immagine")
-    try:
-        return _resize_image(bytes(source), bounds)
-    except Exception as exc:
-        raise ValueError("Immagine corrotta o non decodificabile") from exc
+                if enough and enough(block):
+                    break
+            return bytes(source)
+    raise ValueError("Troppi reindirizzamenti immagine")
 
 
 @app.get("/api/cache/image")
-def cached_image(url: str = Query(..., max_length=4096), preset: str = Query("cover")):
+def cached_image(url: str = Query(..., max_length=4096), preset: str = Query("cover"),
+                 w: int = Query(0), h: int = Query(0)):
     preset = preset if preset in _IMAGE_PRESETS else "cover"
     category, bounds = _IMAGE_PRESETS[preset]
+    box = _image_box(w, h)
     try:
         path, extension = cache_manager.get_file_or_load(
-            category, (preset, url), None, lambda: _fetch_cached_image(url, bounds))
+            category, (_IMAGE_VERSION, preset, box, url), None,
+            lambda: _fetch_cached_image(url, bounds, box))
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Impossibile caricare questa immagine") from exc
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/api/cache/user-image")
-def cached_user_image(filename: str = Query(..., max_length=255), preset: str = Query("cover")):
+def cached_user_image(filename: str = Query(..., max_length=255), preset: str = Query("cover"),
+                      w: int = Query(0), h: int = Query(0)):
     preset = preset if preset in _IMAGE_PRESETS else "cover"
     if not filename or os.path.basename(filename) != filename:
         raise HTTPException(status_code=400, detail="Nome immagine non valido")
@@ -351,11 +751,12 @@ def cached_user_image(filename: str = Query(..., max_length=255), preset: str = 
     if os.path.commonpath((os.path.realpath(COVERS_DIR), source)) != os.path.realpath(COVERS_DIR) or not os.path.isfile(source):
         raise HTTPException(status_code=404, detail="Immagine non trovata")
     category, bounds = _IMAGE_PRESETS[preset]
+    box = _image_box(w, h)
     stat = os.stat(source)
     try:
         path, _ = cache_manager.get_file_or_load(
-            category, ("user-file", filename, stat.st_mtime_ns, stat.st_size, preset), None,
-            lambda: _resize_image(source, bounds))
+            category, ("user-file", _IMAGE_VERSION, filename, stat.st_mtime_ns, stat.st_size, preset, box), None,
+            lambda: _resize_image(source, bounds, box))
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Impossibile elaborare questa immagine") from exc
     return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, max-age=86400"})
@@ -394,6 +795,7 @@ def get_games():
     playtimes = data.get("playtime", {})
     last_played = data.get("last_played", {})
     custom = data.get("custom_games", [])
+    hidden = set(data.get("hidden_games", []))
     custom_covers = data.get("custom_covers", {})
     cover_positions = data.get("cover_positions", {})
     custom_backgrounds = data.get("custom_backgrounds", {})
@@ -403,10 +805,11 @@ def get_games():
     for g in cached_games:
         item = dict(g)
         item["is_fav"] = item["id"] in favs
-        item["hours"] = playtimes.get(item["id"], 0)
+        # Lo store conta anche le partite avviate senza FEYORA: vale il numero piu' alto.
+        item["hours"] = max(playtimes.get(item["id"], 0), item.pop("store_hours", 0))
         if item["id"] in last_played:
             # "ultimo aperto": vale il piu' recente tra avvii da FEYORA e dati di Steam
-            item["last_played"] = max(int(item.get("last_played") or 0), int(last_played[item["id"]] or 0))
+            item["last_played"] = max(float(item.get("last_played") or 0), float(last_played[item["id"]] or 0))
         # Override with custom cover if set
         if item["id"] in custom_covers and custom_covers[item["id"]]:
             item["poster_url"] = custom_covers[item["id"]]
@@ -442,6 +845,7 @@ def get_games():
         
     sgdb_cache = data.get("sgdb_cache", {})
     for item in all_games:
+        item["is_hidden"] = item["id"] in hidden
         if not item.get("added_at"):
             try:
                 item["added_at"] = int(os.path.getmtime(item["install_path"])) if item.get("install_path") else 0
@@ -464,6 +868,11 @@ def get_games():
         "sgdb_enabled": bool((data.get("settings") or {}).get("sgdb_key"))
     }
 
+@app.get("/api/games/revision")
+def games_revision():
+    return {"revision": _library_changes()}
+
+
 @app.post("/api/rescan")
 def rescan_games():
     refresh_games_cache()
@@ -484,10 +893,11 @@ def _settings_with_defaults(data):
 def get_settings():
     data = load_data()
     st = _settings_with_defaults(data)
+    if sys.platform.startswith("linux"):
+        st["hud_controller_combo"] = "guide"
     st["sgdb_enabled"] = bool(st.pop("sgdb_key", ""))
     st["itad_enabled"] = bool(st.pop("itad_key", ""))
-    st["steam_library_enabled"] = bool(st.pop("steam_web_api_key", "") and st.get("steam_id"))
-    st["epic_library_enabled"] = epic_account.is_connected()
+    st.update(_store_libraries(st))
     return st
 
 @app.get("/api/hud/visibility")
@@ -499,6 +909,40 @@ def set_hud_visibility(payload: Dict[str, Any] = Body(...)):
     global hud_overlay_visible
     hud_overlay_visible = bool(payload.get("visible", False))
     return {"visible": hud_overlay_visible}
+
+def _wpctl(*arguments):
+    try:
+        result = host.run(["wpctl", *arguments], capture_output=True, text=True,
+                          timeout=3, check=False, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise HTTPException(status_code=503, detail="Controlli audio non disponibili: serve wpctl.") from exc
+    if result.returncode:
+        raise HTTPException(status_code=503, detail="Comando audio non riuscito.")
+    return result.stdout
+
+
+@app.get("/api/audio/volume")
+def get_system_volume():
+    output = _wpctl("get-volume", "@DEFAULT_AUDIO_SINK@")
+    match = re.search(r"Volume:\s*(\d+(?:\.\d+)?)", output)
+    if not match:
+        raise HTTPException(status_code=503, detail="Volume di sistema non leggibile.")
+    return {"volume": round(float(match.group(1)) * 100), "muted": "[MUTED]" in output}
+
+
+@app.post("/api/audio/volume")
+def change_system_volume(payload: Dict[str, Any] = Body(...)):
+    commands = {
+        "down": ("set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"),
+        "up": ("set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"),
+        "mute": ("set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"),
+    }
+    command = commands.get(str(payload.get("action")))
+    if not command:
+        raise HTTPException(status_code=400, detail="Azione audio non valida.")
+    _wpctl(*command)
+    return get_system_volume()
+
 
 @app.post("/api/settings")
 def update_settings(payload: Dict[str, Any] = Body(...)):
@@ -514,7 +958,7 @@ def update_settings(payload: Dict[str, Any] = Body(...)):
                 raise HTTPException(status_code=503, detail="HUD non disponibile in questa sessione")
         else:
             try:
-                hud_controller.set_enabled(enabled, mode)
+                hud_controller.set_enabled(enabled or game_mode.active(), mode)
             except Exception as exc:
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
     elif any(key in payload for key in ("hud_keyboard_shortcut", "hud_controller_combo")) and hud_controller:
@@ -525,18 +969,23 @@ def update_settings(payload: Dict[str, Any] = Body(...)):
             raise HTTPException(status_code=500, detail=str(exc)) from exc
     # la chiave SteamGridDB si cambia solo da /api/sgdb/key
     for k, v in payload.items():
-        if k in ("sgdb_key", "sgdb_enabled", "itad_key", "itad_enabled", "steam_web_api_key", "steam_library_enabled", "epic_library_enabled"):
+        if k in ("sgdb_key", "sgdb_enabled", "itad_key", "itad_enabled", "steam_web_api_key", "steam_library_enabled", "epic_library_enabled", "xbox_library_enabled", "nexus_available"):
             continue            # le chiavi si cambiano solo dagli endpoint dedicati
         if isinstance(v, dict) and isinstance(cur_settings.get(k), dict):
             cur_settings[k].update(v)
         else:
             cur_settings[k] = v
     save_data(data)
+    if "discord_presence" in payload:
+        discord_activity.configure(cur_settings["discord_presence"])
+    if "keep_awake" in payload:
+        _follow_play()
     out = _settings_with_defaults(data)
+    if sys.platform.startswith("linux"):
+        out["hud_controller_combo"] = "guide"
     out["sgdb_enabled"] = bool(out.pop("sgdb_key", ""))
     out["itad_enabled"] = bool(out.pop("itad_key", ""))
-    out["steam_library_enabled"] = bool(out.pop("steam_web_api_key", "") and out.get("steam_id"))
-    out["epic_library_enabled"] = epic_account.is_connected()
+    out.update(_store_libraries(out))
     return {"status": "ok", "settings": out}
 
 
@@ -547,6 +996,8 @@ DUCKSTATION_MAX_EXPANDED = 1500 * 1024 * 1024
 EMU_MAX_ARCHIVE = 1500 * 1024 * 1024
 EMU_MAX_EXPANDED = 5 * 1024 * 1024 * 1024
 _emu_install_lock = threading.Lock()
+# Pacchetti, percorsi e opzioni di avvio per Linux stanno in emulators_linux.py.
+LINUX_EMULATORS = sys.platform.startswith("linux")
 EMU_GITHUB_HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "FEYORA-Launcher"}
 
 # Asset names are matched only against each project's official release feed.
@@ -615,6 +1066,15 @@ EMU_HELPER_FILES = {
 }
 
 
+def _emulator_system_dir(emulator: str, target: str):
+    """Folder where an installed emulator looks for user-supplied system files."""
+    if LINUX_EMULATORS:
+        installed = emulators_linux.find(emulator, paths.EMULATORS_DIR)
+        return emulators_linux.system_directory(emulator, installed) if installed else None
+    _install_dir, executable = _find_installed_executable(emulator)
+    return os.path.join(os.path.dirname(executable), target) if executable else None
+
+
 def _helper_system_file_statuses():
     """Report whether uploaded user files are staged, placed, or need a manual step."""
     integrations = {
@@ -627,7 +1087,9 @@ def _helper_system_file_statuses():
     }
     instructions = {
         "duckstation_bios": ("DuckStation rileva i BIOS compatibili dalla cartella BIOS.", "DuckStation detects compatible BIOS files in its BIOS folder."),
-        "pcsx2_bios": ("Al primo avvio seleziona il BIOS rilevato nella procedura guidata di PCSX2.", "On first launch, select the detected BIOS in the PCSX2 setup wizard."),
+        "pcsx2_bios": (("PCSX2 usa da solo il BIOS che trova nella sua cartella.", "PCSX2 uses the BIOS it finds in its folder.")
+                       if LINUX_EMULATORS else
+                       ("Al primo avvio seleziona il BIOS rilevato nella procedura guidata di PCSX2.", "On first launch, select the detected BIOS in the PCSX2 setup wizard.")),
         "rpcs3_firmware": ("In RPCS3 scegli File → Install Firmware e seleziona il file ricevuto.", "In RPCS3, choose File → Install Firmware and select the received file."),
         "cemu_keys": ("Le chiavi servono solo per alcuni formati Wii U, come WUD/WUX.", "Keys are only needed for some Wii U formats, such as WUD/WUX."),
         "retroarch_bios": ("Copiato nella cartella system standard; alcuni core richiedono sottocartelle o un percorso diverso.", "Copied to the standard system folder; some cores require subfolders or a different path."),
@@ -643,9 +1105,8 @@ def _helper_system_file_statuses():
             for name in os.listdir(staged_dir)))
         has_placed = False
         if target is not None:
-            _install_dir, executable = _find_installed_executable(emulator)
-            if executable:
-                target_dir = os.path.join(os.path.dirname(executable), target)
+            target_dir = _emulator_system_dir(emulator, target)
+            if target_dir:
                 has_placed = bool(os.path.isdir(target_dir) and any(
                     os.path.isfile(os.path.join(target_dir, name))
                     and os.path.splitext(name)[1].lower() in extensions
@@ -670,156 +1131,12 @@ def _helper_system_file_statuses():
     return statuses
 
 
-def _helper_system_files_panel_base(token, language="it"):
-    english = not str(language).lower().startswith("it")
-    tr = (lambda it, en: en) if english else (lambda it, en: it)
-    options = "".join(
-        f'<option value="{kind}" data-accept="{",".join(sorted(spec["ext"]))}">{html.escape(spec["label"])}</option>'
-        for kind, spec in EMU_HELPER_FILES.items()
-    )
-    return f'''<section class="key-panel system-files"><h2>{tr("File di sistema per gli emulatori", "Emulator system files")}</h2>
-<p>{tr("Invia solo file che hai già sul tuo PC. FEYORA non li scarica: li conserva nella cartella dati dell’emulatore e ti mostra il percorso. Alcuni emulatori richiedono ancora una conferma manuale.", "Send files already on your PC. FEYORA does not download them: it stores them in its emulator data folder and shows you the path. Some emulators still need manual confirmation.")}</p>
-<label for="emu-file-kind">{tr("Tipo di file", "File type")}</label><select id="emu-file-kind">{options}</select>
-<label for="emu-system-file">{tr("Seleziona file sul dispositivo", "Choose a file on this device")}</label><input id="emu-system-file" type="file" accept=".bin,.pup,.txt,.keys">
-<button id="emu-system-upload" class="primary" type="button">{tr("Invia a FEYORA", "Send to FEYORA")}</button><p id="emu-system-upload-status" role="status" class="notice" aria-live="polite">{tr("Trasferimento solo sulla rete locale. Usa una rete fidata.", "Transfer stays on your local network. Use a trusted network.")}</p>
-<script>const emuFileKinds=document.getElementById('emu-file-kind'),emuFileInput=document.getElementById('emu-system-file'),emuUploadButton=document.getElementById('emu-system-upload'),emuUploadStatus=document.getElementById('emu-system-upload-status');
-emuFileKinds.addEventListener('change',()=>{{emuFileInput.value='';emuFileInput.accept=emuFileKinds.selectedOptions[0].dataset.accept;}});
-emuFileInput.accept=emuFileKinds.selectedOptions[0].dataset.accept;
-emuUploadButton.addEventListener('click',async()=>{{const file=emuFileInput.files[0];if(!file){{emuUploadStatus.textContent={json.dumps(tr("Seleziona prima un file.", "Choose a file first."), ensure_ascii=False)};return;}}emuUploadButton.disabled=true;emuUploadStatus.textContent={json.dumps(tr("Trasferimento in corso…", "Transferring…"), ensure_ascii=False)};try{{const query=new URLSearchParams({{kind:emuFileKinds.value,filename:file.name}});const response=await fetch('/emu/upload/{token}?'+query,{{method:'POST',headers:{{'Content-Type':'application/octet-stream'}},body:file}});const result=await response.json();if(!response.ok)throw new Error(result.detail||'Upload failed');emuUploadStatus.textContent=result.message+' '+result.path;emuFileInput.value='';}}catch(error){{emuUploadStatus.textContent=error.message||{json.dumps(tr("Invio non riuscito.", "Transfer failed."), ensure_ascii=False)};}}finally{{emuUploadButton.disabled=false;}}}});</script></section>'''
-
-
-def _helper_system_files_panel(token, language="it"):
-    english = not str(language).lower().startswith("it")
-    tr = (lambda it, en: en) if english else (lambda it, en: it)
-    state_labels = {"ready": tr("File collocato", "File placed"),
-                    "received": tr("Ricevuto · attende installazione", "Received · waiting for install"),
-                    "manual": tr("Ricevuto · serve un passaggio", "Received · one step remains"),
-                    "missing": tr("Da inviare", "Not sent yet")}
-    statuses = _helper_system_file_statuses()
-    cards = "".join(
-        f'<article class="system-file-status"><div><strong>{html.escape(EMU_HELPER_FILES[kind]["label"])}</strong>'
-        f'<span class="state-pill {"connected" if status["state"] == "ready" else "pending" if status["state"] in ("received", "manual") else ""}" data-system-file-state="{kind}">{html.escape(state_labels[status["state"]])}</span></div>'
-        f'<p data-system-file-detail="{kind}">{html.escape(status["detail_en"] if english else status["detail"])}</p></article>'
-        for kind, status in statuses.items()
-    )
-    panel = _helper_system_files_panel_base(token, language)
-    panel = panel.replace("sul tuo PC", "sul dispositivo", 1).replace(
-        "on your PC", "on this device", 1)
-    panel = panel.replace('<label for="emu-file-kind">',
-                          '<div class="system-file-status-list" aria-live="polite">' + cards + '</div><label for="emu-file-kind">', 1)
-    labels_json = json.dumps(state_labels, ensure_ascii=False)
-    initializer = (
-        "const helperEnglish=" + ("true" if english else "false") + ";"
-        "const emuSystemFileLabels=" + labels_json + ";"
-        "function updateEmuSystemFileStatuses(statuses){for(const [kind,status] of Object.entries(statuses||{})){"
-        "const pill=document.querySelector('[data-system-file-state=\\\"'+kind+'\\\"]');"
-        "const detail=document.querySelector('[data-system-file-detail=\\\"'+kind+'\\\"]');"
-        "if(pill){pill.textContent=emuSystemFileLabels[status.state]||status.state;"
-        "pill.classList.toggle('connected',status.state==='ready');"
-        "pill.classList.toggle('pending',status.state==='received'||status.state==='manual');}"
-        "if(detail)detail.textContent=(helperEnglish?status.detail_en:status.detail)||'';}}"
-    )
-    panel = panel.replace("const emuFileKinds=", initializer + "const emuFileKinds=", 1)
-    panel = panel.replace("emuUploadStatus.textContent=result.message+' '+result.path;",
-                          "emuUploadStatus.textContent=result.message;updateEmuSystemFileStatuses(result.statuses);", 1)
-    style = '<style>.system-file-status-list{display:grid;gap:10px;margin:16px 0}.system-file-status{padding:13px;border:1px solid #343943;border-radius:12px;background:#171a22}.system-file-status>div{display:flex;align-items:center;justify-content:space-between;gap:10px}.system-file-status strong{font-size:13px}.system-file-status p{margin:8px 0 0;font-size:12px}.system-file-status .state-pill{flex:none}</style>'
-    return panel.replace('<section class="key-panel system-files">',
-                         '<section class="key-panel system-files">' + style, 1)
-
-
-def _helper_remote_control_panel(token, language="it"):
-    english = not str(language).lower().startswith("it")
-    tr = (lambda it, en: en) if english else (lambda it, en: it)
-    pair = _steam_pair_is_current(token)
-    active = bool(pair and pair.get("remote_enabled"))
-    text = {
-        "title": tr("Telecomando PC", "PC remote control"),
-        "description": tr("Il touchpad muove il puntatore del PC; puoi scrivere nell’applicazione attiva. Usalo solo su una rete fidata.", "The touchpad moves the PC pointer; typing goes to the active app. Use only on a trusted network."),
-        "enable": tr("Attiva telecomando", "Enable remote control"),
-        "disable": tr("Disconnetti", "Disconnect"),
-        "hold": tr("Tieni premuto clic sinistro", "Hold left button"),
-        "release": tr("Rilascia clic sinistro", "Release left button"),
-        "ready": tr("Controllo attivo · tocca per muovere e premi per trascinare.", "Control active · touch to move and hold to drag."),
-        "off": tr("Controllo disattivato", "Control is off"),
-        "starting": tr("Attivazione…", "Enabling…"),
-        "error": tr("Connessione non riuscita. Riprova.", "Connection failed. Try again."),
-        "pad": tr("Touchpad", "Touchpad"),
-        "right": tr("Clic destro", "Right click"),
-        "up": tr("Scorri su", "Scroll up"),
-        "down": tr("Scorri giù", "Scroll down"),
-        "keyboard": tr("Tastiera", "Keyboard"),
-        "placeholder": tr("Scrivi qui…", "Type here…"),
-        "send": tr("Invia", "Send"),
-        "enter": tr("Invio", "Enter"),
-        "tab": "Tab",
-        "backspace": tr("Cancella", "Backspace"),
-        "escape": "Esc",
-    }
-    labels = json.dumps(text, ensure_ascii=False)
-    token_json = json.dumps(token)
-    initial = "true" if active else "false"
-    return '''<section class="remote-panel" aria-labelledby="remote-title">
-<style>
-.remote-panel{margin-top:18px;padding:20px;border:1px solid #454957;border-radius:16px;background:#11141b}
-.remote-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.remote-head h2{margin:0}.remote-state{color:#a5a5b2;font-size:12px}.remote-state.on{color:#9de2b3}
-.remote-panel button{width:auto;min-width:88px;margin:0;padding:10px 14px}
-.remote-pad{height:190px;margin:14px 0 10px;border:1px solid #555b6b;border-radius:15px;background:linear-gradient(145deg,#222631,#171a22);display:grid;place-items:center;color:#c8bfff;touch-action:none;user-select:none;-webkit-user-select:none}
-.remote-buttons{display:flex;gap:8px;flex-wrap:wrap}.remote-keys{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-.remote-keyform{display:flex;gap:8px;align-items:stretch;margin-top:14px}.remote-keyform input{min-width:0;flex:1;margin:0}
-.remote-note{font-size:12px;margin:10px 0 0}.remote-panel [hidden]{display:none!important}
-</style>
-<div class="remote-head"><div><h2 id="remote-title">__TITLE__</h2><p class="remote-note">__DESCRIPTION__</p></div><div><span id="remote-state" class="remote-state">__STATE__</span><button id="remote-toggle" type="button" class="secondary">__TOGGLE__</button></div></div>
-<div id="remote-controls" hidden>
-<div id="remote-pad" class="remote-pad" role="application" aria-label="__PAD__"><span>▦ &nbsp; __PAD__</span></div>
-<div class="remote-buttons"><button type="button" data-remote-click="right">__RIGHT__</button><button type="button" id="remote-left-hold">__HOLD__</button><button type="button" data-remote-wheel="120">__UP__</button><button type="button" data-remote-wheel="-120">__DOWN__</button></div>
-<form id="remote-keyform" class="remote-keyform"><input id="remote-text" type="text" inputmode="text" autocomplete="off" autocapitalize="off" placeholder="__PLACEHOLDER__" maxlength="256"><button type="submit">__SEND__</button></form>
-<div class="remote-keys"><button type="button" data-remote-key="ENTER">__ENTER__</button><button type="button" data-remote-key="TAB">__TAB__</button><button type="button" data-remote-key="BACKSPACE">__BACKSPACE__</button><button type="button" data-remote-key="ESC">__ESCAPE__</button></div>
-</div>
-<script>
-(()=>{
-const token=__TOKEN__, labels=__LABELS__, toggle=document.getElementById('remote-toggle'), state=document.getElementById('remote-state'), controls=document.getElementById('remote-controls'), pad=document.getElementById('remote-pad');
-let enabled=__ACTIVE__, pointer=null, lastX=0, lastY=0, pointerMoved=false, leftHeld=false, queue=Promise.resolve(), pending={dx:0,dy:0}, moveTimer=0;
-function render(){controls.hidden=!enabled;toggle.textContent=enabled?labels.disable:labels.enable;state.textContent=enabled?labels.ready:labels.off;state.classList.toggle('on',enabled);document.getElementById('remote-left-hold').textContent=leftHeld?labels.release:labels.hold}
-function send(action,data={}){queue=queue.then(async()=>{const response=await fetch('/remote/'+action+'/'+token,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(data)});if(!response.ok)throw new Error('remote');return response.json()}).catch(()=>{state.textContent=labels.error;state.classList.remove('on');return {ok:false}});return queue}
-function setEnabled(value){enabled=value;render()}
-toggle.addEventListener('click',async()=>{toggle.disabled=true;state.textContent=labels.starting;try{if(enabled&&pointer!==null)cancelPointer();const result=await send(enabled?'disable':'enable');if(!result.ok)throw new Error('remote');leftHeld=false;setEnabled(!enabled)}catch(_){state.textContent=labels.error}finally{toggle.disabled=false}});
-function flushMove(){moveTimer=0;if(!pending.dx&&!pending.dy)return;const data={type:'mouse_move',dx:pending.dx,dy:pending.dy};pending={dx:0,dy:0};send('input',data)}
-function move(dx,dy){pending.dx=Math.max(-120,Math.min(120,pending.dx+dx));pending.dy=Math.max(-120,Math.min(120,pending.dy+dy));if(!moveTimer)moveTimer=setTimeout(flushMove,28)}
-pad.addEventListener('pointerdown',event=>{if(!enabled)return;event.preventDefault();pointer=event.pointerId;pointerMoved=false;lastX=event.clientX;lastY=event.clientY;try{pad.setPointerCapture(pointer)}catch(_){}});
-pad.addEventListener('pointermove',event=>{if(!enabled||pointer!==event.pointerId)return;event.preventDefault();const dx=event.clientX-lastX,dy=event.clientY-lastY;lastX=event.clientX;lastY=event.clientY;if(Math.abs(dx)+Math.abs(dy)>2)pointerMoved=true;if(pointerMoved)move(Math.round(dx*1.6),Math.round(dy*1.6))});
-function cancelPointer(){if(pointer!==null){if(moveTimer)flushMove();pointer=null}}
-function releasePointer(event){if(pointer!==null&&(!event||event.pointerId===pointer)){const shouldClick=!pointerMoved&&!leftHeld;cancelPointer();if(shouldClick)send('input',{type:'mouse_button',button:'left',down:true}).then(result=>result.ok&&send('input',{type:'mouse_button',button:'left',down:false}))}}
-pad.addEventListener('pointerup',releasePointer);pad.addEventListener('pointercancel',cancelPointer);window.addEventListener('blur',cancelPointer);
-document.getElementById('remote-left-hold').addEventListener('click',async()=>{if(!enabled)return;const next=!leftHeld;const result=await send('input',{type:'mouse_button',button:'left',down:next});if(result.ok){leftHeld=next;render()}});
-document.querySelector('[data-remote-click="right"]').addEventListener('click',()=>{if(enabled)send('input',{type:'mouse_button',button:'right',down:true}).then(()=>send('input',{type:'mouse_button',button:'right',down:false}))});
-document.querySelectorAll('[data-remote-wheel]').forEach(button=>button.addEventListener('click',()=>{if(enabled)send('input',{type:'wheel',delta:Number(button.dataset.remoteWheel)})}));
-document.querySelectorAll('[data-remote-key]').forEach(button=>button.addEventListener('click',()=>{if(enabled)send('input',{type:'key',key:button.dataset.remoteKey})}));
-document.getElementById('remote-keyform').addEventListener('submit',event=>{event.preventDefault();const input=document.getElementById('remote-text'),value=input.value;if(enabled&&value){send('input',{type:'type_text',text:value});input.value='';input.blur()}});
-render();
-})();
-</script>
-</section>'''.replace("__TITLE__", html.escape(text["title"])).replace("__DESCRIPTION__", html.escape(text["description"])).replace("__STATE__", html.escape(text["ready"] if active else text["off"])).replace("__TOGGLE__", html.escape(text["disable"] if active else text["enable"])).replace("__HOLD__", html.escape(text["hold"])).replace("__PAD__", html.escape(text["pad"])).replace("__RIGHT__", html.escape(text["right"])).replace("__UP__", html.escape(text["up"])).replace("__DOWN__", html.escape(text["down"])).replace("__PLACEHOLDER__", html.escape(text["placeholder"], quote=True)).replace("__SEND__", html.escape(text["send"])).replace("__ENTER__", html.escape(text["enter"])).replace("__TAB__", html.escape(text["tab"])).replace("__BACKSPACE__", html.escape(text["backspace"])).replace("__ESCAPE__", html.escape(text["escape"])).replace("__TOKEN__", token_json).replace("__LABELS__", labels).replace("__ACTIVE__", initial)
-
-
 def _emulator_paths(platform: str):
     spec = EMU_PLATFORMS.get(platform)
     if not spec:
         raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
     emulator = spec["emulator"]
-    if emulator == "duckstation":
-        return _duckstation_paths()
-    folder_name, executable_name = EMU_EXECUTABLES[emulator]
-    install_dir = os.path.join(paths.EMULATORS_DIR, folder_name)
-    executable = None
-    if os.path.isdir(install_dir):
-        for root, dirs, files in os.walk(install_dir, followlinks=False):
-            dirs[:] = [name for name in dirs if not os.path.islink(os.path.join(root, name))]
-            match = next((name for name in files if name.casefold() == executable_name.casefold()), None)
-            if match:
-                executable = os.path.join(root, match)
-                break
-    return install_dir, executable
+    return _find_installed_executable(emulator)
 
 
 def _integrate_staged_emulator_files(emulator: str, install_dir: str):
@@ -837,6 +1154,11 @@ def _integrate_staged_emulator_files(emulator: str, install_dir: str):
     source_dir = os.path.join(paths.EMULATORS_DIR, "system-files", source_rel)
     if not os.path.isdir(source_dir):
         return
+    if LINUX_EMULATORS:
+        target_dir = _emulator_system_dir(emulator, target_rel)
+        if target_dir:
+            emulators_linux.place_system_files(source_dir, target_dir)
+        return
     target_dir = os.path.join(install_dir, target_rel) if target_rel else install_dir
     os.makedirs(target_dir, exist_ok=True)
     for filename in os.listdir(source_dir):
@@ -851,22 +1173,34 @@ def _integrate_staged_emulator_files(emulator: str, install_dir: str):
 
 
 def _retroarch_cores():
-    install_dir, executable = _emulator_paths("retroarch")
-    if not executable:
-        return []
-    core_dir = os.path.join(os.path.dirname(executable), "cores")
-    info_dir = os.path.join(os.path.dirname(executable), "info")
-    if not os.path.isdir(core_dir):
-        return []
+    if LINUX_EMULATORS:
+        installed = emulators_linux.find("retroarch", paths.EMULATORS_DIR)
+        if not installed:
+            return []
+        suffix = ".so"
+        core_dirs, info_dirs = emulators_linux.retroarch_directories(installed)
+    else:
+        _install_dir, executable = _emulator_paths("retroarch")
+        if not executable:
+            return []
+        suffix = ".dll"
+        core_dirs = [os.path.join(os.path.dirname(executable), "cores")]
+        info_dirs = [os.path.join(os.path.dirname(executable), "info")]
+    found = {}
+    for core_dir in core_dirs:
+        if os.path.isdir(core_dir):
+            for filename in os.listdir(core_dir):
+                if filename.lower().endswith("_libretro" + suffix):
+                    found.setdefault(filename, os.path.join(core_dir, filename))
     cores = []
-    for filename in os.listdir(core_dir):
-        if not filename.lower().endswith("_libretro.dll"):
-            continue
-        core_path = os.path.realpath(os.path.join(core_dir, filename))
+    for filename, core_path in found.items():
+        core_path = os.path.realpath(core_path)
         if os.path.islink(core_path) or not os.path.isfile(core_path):
             continue
-        info_path = os.path.join(info_dir, filename[:-4] + ".info")
-        core_name = filename[:-4].removesuffix("_libretro")
+        stem = filename[:-len(suffix)]
+        info_path = next((path for path in (os.path.join(directory, stem + ".info")
+                                            for directory in info_dirs) if os.path.isfile(path)), "")
+        core_name = stem.removesuffix("_libretro")
         extensions = set()
         try:
             with open(info_path, "r", encoding="utf-8", errors="replace") as info_file:
@@ -886,9 +1220,24 @@ def _retroarch_cores():
     return sorted(cores, key=lambda core: core["name"].casefold())
 
 
-def _retroarch_selected_core(data: Dict[str, Any]):
+def _retroarch_selected_core(data: Dict[str, Any], cores=None):
     selected = str((((_settings_with_defaults(data).get("emulation") or {}).get("retroarch") or {}).get("core")) or "")
-    return next((core for core in _retroarch_cores() if core["id"] == selected), None)
+    if not selected:
+        return None
+    return next((core for core in (_retroarch_cores() if cores is None else cores)
+                 if core["id"] == selected), None)
+
+
+def _retroarch_core_for(data: Dict[str, Any], games_dir: str):
+    """Return the function choosing a core for a game: the user's one or, on Linux, automatic."""
+    cores = _retroarch_cores()
+    selected = _retroarch_selected_core(data, cores)
+    if selected:
+        extensions = set(selected["extensions"])
+        return lambda path: selected if os.path.splitext(path)[1].lower() in extensions else None
+    if LINUX_EMULATORS and cores:
+        return lambda path: emulators_linux.automatic_core(path, games_dir, cores)
+    return lambda path: None
 
 
 def _duckstation_paths():
@@ -911,10 +1260,6 @@ def _emulator_game_by_id(data: Dict[str, Any], game_id: str):
     game_path = os.path.realpath(str(game_id or ""))
     for platform, spec in EMU_PLATFORMS.items():
         cfg = (settings.get("emulation") or {}).get(platform) or {}
-        extensions = spec["extensions"]
-        if platform == "retroarch":
-            core = _retroarch_selected_core(data)
-            extensions = set(core["extensions"]) if core else set()
         configured_games_dir = str(cfg.get("games_dir") or "").strip()
         if not configured_games_dir:
             continue
@@ -925,7 +1270,10 @@ def _emulator_game_by_id(data: Dict[str, Any], game_id: str):
             inside_games_folder = False
         if not inside_games_folder or not os.path.isfile(game_path):
             continue
-        if os.path.splitext(game_path)[1].lower() not in extensions:
+        if platform == "retroarch":
+            if not _retroarch_core_for(data, games_dir)(game_path):
+                continue
+        elif os.path.splitext(game_path)[1].lower() not in spec["extensions"]:
             continue
         cache = data.get("sgdb_cache", {}).get(game_id) or {}
         return {
@@ -1054,6 +1402,11 @@ def _install_duckstation(force_update=False):
 
 
 def _find_installed_executable(emulator: str):
+    if LINUX_EMULATORS:
+        installed = emulators_linux.find(emulator, paths.EMULATORS_DIR)
+        if installed:
+            return installed.directory, installed.path
+        return emulators_linux.install_directory(emulator, paths.EMULATORS_DIR), None
     if emulator == "duckstation":
         return _duckstation_paths()
     folder_name, executable_name = EMU_EXECUTABLES[emulator]
@@ -1134,12 +1487,14 @@ class _DownloadLinkParser(HTMLParser):
 def _resolve_emulator_package(emulator: str):
     if emulator in EMU_GITHUB_PACKAGES:
         repo, asset_pattern = EMU_GITHUB_PACKAGES[emulator]
+        # RPCS3 publishes one release per build and GitHub does not list them by date.
+        latest_only = emulator == "rpcs3"
         response = requests.get(
-            f"https://api.github.com/repos/{repo}/releases?per_page=20",
+            f"https://api.github.com/repos/{repo}/releases" + ("/latest" if latest_only else "?per_page=20"),
             timeout=(15, 30), headers=EMU_GITHUB_HEADERS,
         )
         response.raise_for_status()
-        for release in response.json():
+        for release in ([response.json()] if latest_only else response.json()):
             asset = next((item for item in release.get("assets", [])
                           if asset_pattern.fullmatch(str(item.get("name") or ""))), None)
             if asset:
@@ -1190,11 +1545,70 @@ def _resolve_emulator_package(emulator: str):
     raise ValueError("Download non configurato per questo emulatore.")
 
 
+def _download_emulator_package(package: Dict[str, Any], archive_path: str):
+    """Download from an allowed official host, within limits, and verify the checksum."""
+    parsed_url = urllib.parse.urlparse(package["url"])
+    if parsed_url.scheme != "https" or parsed_url.hostname not in EMU_PACKAGE_HOSTS:
+        raise ValueError("La fonte del download non è tra quelle ufficiali consentite.")
+    if package["size"] > EMU_MAX_ARCHIVE:
+        raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
+    response = requests.get(package["url"], stream=True, timeout=(15, 60),
+                            headers={"User-Agent": "FEYORA-Launcher"})
+    response.raise_for_status()
+    final_host = urllib.parse.urlparse(response.url).hostname
+    if final_host not in EMU_PACKAGE_HOSTS:
+        raise ValueError("Il download è stato reindirizzato a una fonte non consentita.")
+    content_length = response.headers.get("Content-Length")
+    if content_length and int(content_length) > EMU_MAX_ARCHIVE:
+        raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
+    downloaded = 0
+    digest = hashlib.sha256()
+    with response, open(archive_path, "wb") as output:
+        for chunk in response.iter_content(chunk_size=1024 * 512):
+            if not chunk:
+                continue
+            downloaded += len(chunk)
+            if downloaded > EMU_MAX_ARCHIVE:
+                raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
+            digest.update(chunk)
+            output.write(chunk)
+            download_progress.report("downloading", downloaded, content_length or 0)
+    if package["digest"] and digest.hexdigest() != package["digest"]:
+        raise ValueError("Il checksum del pacchetto emulatore non corrisponde: download annullato.")
+
+
+def _configure_emulator(platform, settings=None, new_folder=False):
+    """Controller, risoluzione e cartelle, dove FEYORA sa impostarli da sola."""
+    emulator = EMU_PLATFORMS[platform]["emulator"]
+    if not LINUX_EMULATORS or emulator not in emulator_setup.PAD_TYPE:
+        return
+    settings = settings or _settings_with_defaults(load_data())
+    folder = str(((settings.get("emulation") or {}).get(platform) or {}).get("games_dir") or "")
+    emulator_setup.configure(emulator, emulators_linux.find(emulator, paths.EMULATORS_DIR),
+                             folder, new_folder)
+
+
+def _missing_bios_folder(emulator):
+    """La cartella in cui manca il BIOS, abbreviata con ~, o una stringa vuota."""
+    installed = emulators_linux.find(emulator, paths.EMULATORS_DIR) if LINUX_EMULATORS else None
+    folder = emulators_linux.missing_bios(emulator, installed) if installed else None
+    return re.sub(rf"^{re.escape(os.path.expanduser('~'))}(?=/)", "~", folder or "")
+
+
 def _install_emulator(platform: str, force_update=False):
     spec = EMU_PLATFORMS.get(platform)
     if not spec:
         raise ValueError("Piattaforma emulata non supportata.")
     emulator = spec["emulator"]
+    if LINUX_EMULATORS:
+        with _emu_install_lock:
+            installed = emulators_linux.install(
+                emulator, paths.EMULATORS_DIR, update=force_update,
+                download=_download_emulator_package,
+                extract=lambda archive, folder: _safe_extract_package(archive, folder, "7z"))
+            _integrate_staged_emulator_files(emulator, installed.directory)
+            _configure_emulator(platform)
+            return installed.directory, installed.path
     if emulator == "duckstation":
         return _install_duckstation(force_update=force_update)
 
@@ -1203,40 +1617,11 @@ def _install_emulator(platform: str, force_update=False):
         if executable and not force_update:
             return install_dir, executable
         package = _resolve_emulator_package(emulator)
-        parsed_url = urllib.parse.urlparse(package["url"])
-        if parsed_url.scheme != "https" or parsed_url.hostname not in EMU_PACKAGE_HOSTS:
-            raise ValueError("La fonte del download non è tra quelle ufficiali consentite.")
-        if package["size"] > EMU_MAX_ARCHIVE:
-            raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
-
         os.makedirs(paths.EMULATORS_DIR, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=f".{emulator}-", dir=paths.EMULATORS_DIR) as temporary:
             archive_path = os.path.join(temporary, package["name"])
             extract_path = os.path.join(temporary, "extracted")
-            response = requests.get(package["url"], stream=True, timeout=(15, 60),
-                                    headers={"User-Agent": "FEYORA-Launcher"})
-            response.raise_for_status()
-            final_host = urllib.parse.urlparse(response.url).hostname
-            if final_host not in EMU_PACKAGE_HOSTS:
-                raise ValueError("Il download è stato reindirizzato a una fonte non consentita.")
-            content_length = response.headers.get("Content-Length")
-            if content_length and int(content_length) > EMU_MAX_ARCHIVE:
-                raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
-            downloaded = 0
-            digest = hashlib.sha256()
-            with response, open(archive_path, "wb") as output:
-                for chunk in response.iter_content(chunk_size=1024 * 512):
-                    if not chunk:
-                        continue
-                    downloaded += len(chunk)
-                    if downloaded > EMU_MAX_ARCHIVE:
-                        raise ValueError("Il pacchetto emulatore supera il limite di download consentito.")
-                    digest.update(chunk)
-                    output.write(chunk)
-                    download_progress.report("downloading", downloaded, content_length or 0)
-            if package["digest"] and digest.hexdigest() != package["digest"]:
-                raise ValueError("Il checksum del pacchetto emulatore non corrisponde: download annullato.")
-
+            _download_emulator_package(package, archive_path)
             os.makedirs(extract_path, exist_ok=True)
             download_progress.report("installing")
             _safe_extract_package(archive_path, extract_path, package["format"])
@@ -1267,16 +1652,30 @@ def emulator_status(platform: str = "ps1"):
     settings = _settings_with_defaults(data)
     config = (settings.get("emulation") or {}).get(platform) or {}
     install_dir, executable = _emulator_paths(platform)
+    installed = (emulators_linux.find(spec["emulator"], paths.EMULATORS_DIR)
+                 if LINUX_EMULATORS and executable else None)
+    bios_dir = _missing_bios_folder(spec["emulator"])
+    games_dir = str(config.get("games_dir") or "")
+    automatic = LINUX_EMULATORS and spec["emulator"] in emulator_setup.PAD_TYPE
     return {
         "platform": platform,
         "platform_name": spec["name"],
         "emulator": config.get("emulator", spec["emulator"]),
         "installed": bool(executable),
         "install_dir": install_dir,
-        "manual_setup": EMU_MANUAL_SETUP.get(platform, ""),
-        "games_dir": config.get("games_dir", ""),
+        "manual_setup": "" if automatic else EMU_MANUAL_SETUP.get(platform, ""),
+        "automatic_setup": automatic,
+        # Cosa manca per giocare, una cosa alla volta.
+        "missing": ("emulator" if not executable else "bios" if bios_dir
+                    else "folder" if not os.path.isdir(games_dir) else ""),
+        "bios_dir": bios_dir,
+        "games_dir": games_dir,
         "core": config.get("core", ""),
         "cores": _retroarch_cores() if platform == "retroarch" else [],
+        "automatic_core": LINUX_EMULATORS and platform == "retroarch",
+        "updatable": installed.updatable if installed else bool(executable),
+        "system_managed": bool(installed and installed.kind != emulators_linux.FEYORA
+                               and not installed.updatable),
     }
 
 
@@ -1291,18 +1690,23 @@ def emulator_games(platform: str = "ps1"):
     configured_games_dir = str(config.get("games_dir") or "").strip()
     games_dir = os.path.realpath(configured_games_dir) if configured_games_dir else ""
     selected_core = _retroarch_selected_core(data) if platform == "retroarch" else None
-    supported = set(selected_core["extensions"]) if selected_core else spec["extensions"]
+    if platform == "retroarch":
+        is_supported = _retroarch_core_for(data, games_dir)
+    else:
+        def is_supported(path):
+            return os.path.splitext(path)[1].lower() in spec["extensions"]
     games = []
     custom_covers = data.get("custom_covers", {})
     custom_backgrounds = data.get("custom_backgrounds", {})
     sgdb_cache = data.get("sgdb_cache", {})
+    last_played = data.get("last_played", {})
     if games_dir and os.path.isdir(games_dir):
         try:
             for root, dirs, filenames in os.walk(games_dir, followlinks=False):
                 dirs[:] = [name for name in dirs if not os.path.islink(os.path.join(root, name))]
                 for filename in filenames:
                     path = os.path.join(root, filename)
-                    if (os.path.islink(path) or os.path.splitext(filename)[1].lower() not in supported
+                    if (os.path.islink(path) or not is_supported(path)
                             or _is_emu_addon_file(path, games_dir)):
                         continue
                     game_id = os.path.normcase(os.path.realpath(path))
@@ -1320,6 +1724,7 @@ def emulator_games(platform: str = "ps1"):
                         "is_custom_cover": bool(custom_covers.get(game_id)),
                         "is_custom_background": bool(custom_backgrounds.get(game_id)),
                         "sgdb_done": bool(cache),
+                        "last_played": last_played.get(game_id, 0),
                         "art_style": "waves",
                         "palette": ["#252044", "#44335f", "#dc9a57", "#f4d49b"],
                         "cover_position": data.get("cover_positions", {}).get(game_id, {"x": 50, "y": 50}),
@@ -1381,6 +1786,20 @@ def emulator_set_dlc(payload: Dict[str, Any] = Body(...)):
     return {"status": "ok", "id": game_id, "dlc": is_dlc, "name": game["name"]}
 
 
+def _start_linux_emulator(emulator, settings, game=None, games_dir=None, core=None):
+    """Start a Linux emulator like any other game, so that the FEYORA HUD covers it."""
+    installed = emulators_linux.find(emulator, paths.EMULATORS_DIR)
+    if not installed:
+        raise RuntimeError("emulatore non trovato")
+    hud_enabled = bool(settings.get("hud_enabled"))
+    if game:
+        command = emulators_linux.game_command(installed, game, games_dir, hud_enabled, core)
+    else:
+        command = emulators_linux.open_command(installed, hud_enabled)
+    return _start_game_process(command, hud_enabled=hud_enabled, cwd=os.path.expanduser("~"),
+                               environment=emulators_linux.environment(installed))
+
+
 @app.post("/api/emu/launch")
 def emulator_launch(payload: Dict[str, Any] = Body(...)):
     platform = str(payload.get("platform") or "ps1")
@@ -1395,30 +1814,39 @@ def emulator_launch(payload: Dict[str, Any] = Body(...)):
     games_dir = os.path.realpath(configured_games_dir) if configured_games_dir else ""
     install_dir, executable = _emulator_paths(platform)
     if not games_dir or not os.path.isdir(games_dir):
-        raise HTTPException(status_code=400, detail="Seleziona prima la cartella dei giochi PS1.")
+        raise HTTPException(status_code=400, detail=f"Seleziona prima la cartella dei giochi {spec['label']}.")
     if not executable and platform == "retroarch":
         raise HTTPException(status_code=400, detail=f"RetroArch non trovato in {install_dir}.")
     if not executable:
-        raise HTTPException(status_code=400, detail="DuckStation non è installato.")
+        raise HTTPException(status_code=400, detail=f"Installa prima l’emulatore per {spec['label']}.")
     try:
         inside_games_folder = os.path.commonpath((games_dir, game_path)) == games_dir
     except ValueError:
         inside_games_folder = False
     if not inside_games_folder or not os.path.isfile(game_path):
-        raise HTTPException(status_code=400, detail="Il gioco selezionato non appartiene alla cartella PS1 configurata.")
-    launch_core = _retroarch_selected_core(data) if spec["emulator"] == "retroarch" else None
+        raise HTTPException(status_code=400, detail=f"Il gioco selezionato non appartiene alla cartella {spec['label']} configurata.")
+    launch_core = (_retroarch_core_for(data, games_dir)(game_path)
+                   if spec["emulator"] == "retroarch" else None)
     if spec["emulator"] == "retroarch" and not launch_core:
         raise HTTPException(status_code=400, detail="Scegli un core RetroArch installato e compatibile.")
     supported_extensions = set(launch_core["extensions"]) if launch_core else spec["extensions"]
-    if os.path.splitext(game_path)[1].lower() not in supported_extensions:
+    if not launch_core and os.path.splitext(game_path)[1].lower() not in supported_extensions:
         raise HTTPException(status_code=400, detail=f"Formato {spec['label']} non supportato.")
+    bios_dir = _missing_bios_folder(spec["emulator"])
+    if bios_dir:
+        raise HTTPException(status_code=400, detail=(
+            f"Manca il BIOS {spec['label']}, che FEYORA non può fornire: invialo con "
+            f"FEYORA Helper o copialo in {bios_dir}."))
     try:
         emulator = spec["emulator"]
-        if emulator == "retroarch":
-            core = launch_core
-            if not core:
-                raise HTTPException(status_code=400, detail="Scegli un core RetroArch installato e compatibile.")
-            args = [executable, "-L", core["path"], "--fullscreen", game_path]
+        hud_warning = None
+        if LINUX_EMULATORS:
+            _configure_emulator(platform, settings)
+            hud_warning = _start_linux_emulator(
+                emulator, settings, game=game_path, games_dir=games_dir, core=launch_core)
+            args = None
+        elif emulator == "retroarch":
+            args = [executable, "-L", launch_core["path"], "--fullscreen", game_path]
         elif emulator == "duckstation":
             args = [executable, "-fullscreen", "--", game_path]
         elif emulator == "pcsx2":
@@ -1427,17 +1855,58 @@ def emulator_launch(payload: Dict[str, Any] = Body(...)):
             args = [executable, "--fullscreen", game_path]
         elif emulator == "dolphin":
             args = [executable, f"--exec={game_path}", "--config=Dolphin.Display.Fullscreen=True"]
+        elif emulator == "rpcs3":
+            # RPCS3 refuses --fullscreen without --no-gui.
+            args = [executable, "--no-gui", "--fullscreen", game_path]
         elif emulator == "cemu":
             args = [executable, "-f", "-g", game_path]
         elif emulator == "eden":
             args = [executable, "-f", "-g", game_path]
         else:
             args = [executable, "--fullscreen", game_path]
-        subprocess.Popen(args, cwd=install_dir, shell=False)
+        if args:
+            subprocess.Popen(args, cwd=install_dir, shell=False)
         cache_manager.set_game_mode(True)
+        last_played = time.time()
+        data.setdefault("last_played", {})[os.path.normcase(game_path)] = last_played
+        save_data(data)
+        # Fra i processi si riconosce dal file del gioco, che ogni emulatore riceve all'avvio.
+        playtime_tracker.track(
+            {"id": os.path.normcase(game_path),
+             "name": str(payload.get("name") or "").strip()
+             or os.path.splitext(os.path.basename(game_path))[0]},
+            cover=((data.get("custom_covers") or {}).get(os.path.normcase(game_path))
+                   or (data.get("sgdb_cache", {}).get(os.path.normcase(game_path)) or {}).get("cover")),
+            matcher=lambda _exe, command: any(game_path in item for item in command))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Avvio del gioco non riuscito: {exc}")
-    return {"status": "launched", "name": os.path.splitext(os.path.basename(game_path))[0]}
+    result = {"status": "launched", "name": os.path.splitext(os.path.basename(game_path))[0],
+              "last_played": last_played}
+    if hud_warning:
+        result["hud_warning"] = hud_warning
+    return result
+
+
+@app.post("/api/emu/open")
+def emulator_open(payload: Optional[Dict[str, Any]] = None):
+    """Open an installed emulator without a game, for its own configuration."""
+    platform = str((payload or {}).get("platform") or "ps1")
+    spec = EMU_PLATFORMS.get(platform)
+    if not spec:
+        raise HTTPException(status_code=400, detail="Piattaforma emulata non supportata.")
+    install_dir, executable = _emulator_paths(platform)
+    if not executable:
+        raise HTTPException(status_code=400, detail="Questo emulatore non risulta installato.")
+    try:
+        if LINUX_EMULATORS:
+            settings = _settings_with_defaults(load_data())
+            _configure_emulator(platform, settings)
+            _start_linux_emulator(spec["emulator"], settings)
+        else:
+            subprocess.Popen([executable], cwd=install_dir, shell=False)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Apertura dell’emulatore non riuscita: {exc}")
+    return {"status": "opened", "platform": platform}
 
 
 @app.post("/api/emu/select")
@@ -1478,6 +1947,7 @@ def emulator_games_folder(payload: Optional[Dict[str, Any]] = None):
     platform_config = data.setdefault("settings", {}).setdefault("emulation", {}).setdefault(platform, {})
     platform_config["games_dir"] = folder
     save_data(data)
+    _configure_emulator(platform, new_folder=True)
     return {"status": "ok", "platform": platform, "games_dir": folder}
 
 
@@ -1486,19 +1956,19 @@ def emulator_directories(path: Optional[str] = Query(default=None)):
     """List directories only for FEYORA's local, gamepad-driven folder picker."""
     entries = []
     if not path:
-        candidates = []
+        candidates = emulators_linux.quick_folders() if LINUX_EMULATORS else []
         home = os.path.expanduser("~")
         for label, candidate in (("Desktop", os.path.join(home, "Desktop")),
                                  ("Documenti", os.path.join(home, "Documents")),
                                  ("Download", os.path.join(home, "Downloads"))):
-            if os.path.isdir(candidate):
+            if not LINUX_EMULATORS and os.path.isdir(candidate):
                 candidates.append((label, os.path.realpath(candidate)))
         if os.name == "nt":
             for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
                 candidate = f"{letter}:\\"
                 if os.path.isdir(candidate):
                     candidates.append((f"Unità {letter}:", candidate))
-        else:
+        elif not LINUX_EMULATORS:
             candidates.append(("File system", os.path.abspath(os.sep)))
         seen = set()
         for label, candidate in candidates:
@@ -1518,6 +1988,8 @@ def emulator_directories(path: Optional[str] = Query(default=None)):
         with os.scandir(current) as children:
             for child in children:
                 try:
+                    if LINUX_EMULATORS and child.name.startswith("."):
+                        continue
                     if child.is_dir(follow_symlinks=False):
                         entries.append({"name": child.name, "path": child.path})
                 except OSError:
@@ -1569,6 +2041,10 @@ def emulator_update(payload: Optional[Dict[str, Any]] = None):
 
 _steam_setup_lock = threading.RLock()
 _steam_setup = None
+HELPER_IDLE_SECONDS, HELPER_MAX_SECONDS = 600, 4 * 3600
+HELPER_PHOTOS = 60      # le piu' recenti: il telefono le mostra tutte in una pagina
+
+
 def _request_steam_owned_games(key, steam_id):
     response = requests.get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/", params={
         "key": key, "steamid": steam_id, "include_appinfo": 1, "include_played_free_games": 1
@@ -1584,7 +2060,7 @@ def _steam_owned_games(force=False):
     st = _settings_with_defaults(data)
     key, steam_id = st.get("steam_web_api_key", ""), str(st.get("steam_id", "")).strip()
     if not key or not steam_id:
-        raise HTTPException(status_code=400, detail="Configura Steam ID e chiave Web API nelle impostazioni Libreria.")
+        return _steam_local_games()
     cache_id = f"steam-owned-games:{steam_id}"
     if not force:
         hit = cache_manager.get("Metadata", cache_id)
@@ -1594,10 +2070,21 @@ def _steam_owned_games(force=False):
         games = _request_steam_owned_games(key, steam_id)
         cache_manager.put("Metadata", cache_id, games, ttl=300, priority=1)
         return games
-    except HTTPException:
-        raise
     except Exception:
+        if not force and steam_local.available(_steam_folder()):
+            return _steam_local_games()
         raise HTTPException(status_code=502, detail="Steam non ha restituito la libreria. Verifica la chiave, lo SteamID e la privacy del profilo.")
+
+
+def _steam_local_games():
+    """Senza chiave Web API la libreria si legge dal client installato."""
+    folder = _steam_folder()
+    if not steam_local.available(folder):
+        raise HTTPException(status_code=400, detail="Installa Steam e fai l'accesso, oppure collega l'account con FEYORA Helper.")
+    try:
+        return steam_local.owned_games(folder)
+    except (requests.RequestException, ValueError):
+        raise HTTPException(status_code=502, detail="Il catalogo di Steam non risponde. Riprova tra poco.")
 
 
 def _steam_lan_address():
@@ -1616,8 +2103,16 @@ def _steam_lan_address():
                 except ValueError:
                     continue
                 candidates.append((addr.address, network))
-    # Prefer a typical home LAN address over VPN/virtual adapter ranges.
-    candidates.sort(key=lambda item: (0 if item[0].startswith(("192.168.", "10.")) else 1, item[0]))
+    # Prima quello che porta fuori di casa: gli altri sono spesso di macchine virtuali o VPN.
+    outgoing = ""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))     # UDP: sceglie la strada, non invia nulla
+            outgoing = probe.getsockname()[0]
+        except OSError:
+            pass
+    candidates.sort(key=lambda item: (item[0] != outgoing,
+                                      0 if item[0].startswith(("192.168.", "10.")) else 1, item[0]))
     return candidates[0] if candidates else (None, None)
 
 
@@ -1654,9 +2149,13 @@ def _steam_pair_origin_allowed(origin, pair, *, method="", path=""):
         f"/epic/start/{pair.get('token', '')}",
         f"/epic/submit/{pair.get('token', '')}",
         f"/emu/upload/{pair.get('token', '')}",
+        f"/rom/check/{pair.get('token', '')}",
+        f"/rom/upload/{pair.get('token', '')}",
         f"/remote/enable/{pair.get('token', '')}",
         f"/remote/disable/{pair.get('token', '')}",
         f"/remote/input/{pair.get('token', '')}",
+        f"/session/end/{pair.get('token', '')}",
+        f"/backup/restore/{pair.get('token', '')}",
     }
 
 
@@ -1700,9 +2199,34 @@ def _steam_remote_validate_event(payload):
     raise ValueError("Tipo di input remoto non consentito.")
 
 
+def _remote_available():
+    """Su Linux i gesti passano dall'overlay, che disegna anche il puntatore."""
+    return sys.platform == "win32" or bool(
+        sys.platform.startswith("linux") and hud_controller and hud_controller.has_overlay())
+
+
+def _remote_input(event):
+    if sys.platform == "win32":
+        if event["type"] == "stop":
+            event = {"type": "mouse_button", "button": "left", "down": False}
+        if event["type"] != "start":
+            _windows_remote_input(event)
+    elif _remote_available():
+        hud_controller.remote(event)
+    else:
+        raise RuntimeError("Accendi l’overlay di FEYORA per usare il telecomando.")
+
+
+def _remote_stop():
+    """Lascia i tasti rimasti premuti e toglie il puntatore dallo schermo."""
+    try:
+        if _remote_available():
+            _remote_input({"type": "stop"})
+    except Exception:
+        logging.exception("Telecomando non chiuso correttamente")
+
+
 def _windows_remote_input(event):
-    if sys.platform != "win32":
-        raise RuntimeError("Il controllo remoto del PC è disponibile solo su Windows.")
     import ctypes
 
     user32 = ctypes.windll.user32
@@ -1738,19 +2262,33 @@ def _steam_pair_stop(token=None):
         if not pair or (token and not secrets.compare_digest(pair.get("token", ""), str(token))):
             return
         _steam_setup = None
-        release_mouse = bool(pair.get("remote_mouse_down"))
-        pair["remote_mouse_down"] = False
-        pair["remote_enabled"] = False
-    if release_mouse and sys.platform == "win32":
-        try:
-            _windows_remote_input({"type": "mouse_button", "button": "left", "down": False})
-        except Exception:
-            pass
+        was_remote, pair["remote_enabled"] = pair.get("remote_enabled"), False
+    if was_remote:
+        _remote_stop()
+    # Il socket lo chiude il server mentre finisce: chiuderlo da qui lo farebbe fallire.
     pair["server"].should_exit = True
-    try:
+    if not pair["thread"].is_alive():
         pair["socket"].close()
-    except OSError:
-        pass
+
+
+def _helper_touch(pair):
+    """Finche' il telefono la usa, la pagina resta aperta; mai oltre la durata massima."""
+    with _steam_setup_lock:
+        pair["seen"] = True
+        pair["expires"] = max(pair["expires"],
+                              min(time.time() + HELPER_IDLE_SECONDS,
+                                  pair.get("started", 0) + HELPER_MAX_SECONDS))
+
+
+def _helper_expire(token):
+    """Chiude la sessione scaduta; se nel frattempo e' stata usata, ricontrolla piu' tardi."""
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        _steam_pair_stop(token)
+        return
+    timer = threading.Timer(max(1, pair["expires"] - time.time() + 0.5), _helper_expire, args=(token,))
+    timer.daemon = True
+    timer.start()
 
 
 steam_pair_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -1774,12 +2312,13 @@ async def steam_pair_guard(request: Request, call_next):
     if not _steam_pair_origin_allowed(
             origin, pair, method=request.method, path=request.url.path):
         return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
+    _helper_touch(pair)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store, max-age=0"
     response.headers["Pragma"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src data:; form-action 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
     return response
 
 
@@ -1788,8 +2327,10 @@ def helper_remote_enable(token: str):
     pair = _steam_pair_is_current(token)
     if not pair:
         raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
-    if sys.platform != "win32":
-        raise HTTPException(status_code=501, detail="Il controllo remoto del PC è disponibile solo su Windows.")
+    try:
+        _remote_input({"type": "start"})
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=501, detail=str(exc))
     with _steam_setup_lock:
         pair["remote_enabled"] = True
         pair["remote_window_started"] = time.monotonic()
@@ -1804,11 +2345,19 @@ def helper_remote_disable(token: str):
         raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
     with _steam_setup_lock:
         pair["remote_enabled"] = False
-        release_mouse = bool(pair.get("remote_mouse_down"))
-        pair["remote_mouse_down"] = False
-    if release_mouse and sys.platform == "win32":
-        _windows_remote_input({"type": "mouse_button", "button": "left", "down": False})
+    _remote_stop()
     return {"ok": True, "enabled": False}
+
+
+@steam_pair_app.post("/session/end/{token}")
+def helper_session_end(token: str):
+    if not _steam_pair_is_current(token):
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    # Dopo la risposta: chiudere subito il server la lascerebbe a meta'.
+    timer = threading.Timer(0.5, _steam_pair_stop, args=(token,))
+    timer.daemon = True
+    timer.start()
+    return {"ok": True}
 
 
 @steam_pair_app.post("/remote/input/{token}")
@@ -1831,91 +2380,121 @@ def helper_remote_input(token: str, payload: Dict[str, Any] = Body(...)):
             raise HTTPException(status_code=429, detail="Telecomando temporaneamente limitato. Riprova tra poco.")
         pair["remote_request_count"] = pair.get("remote_request_count", 0) + 1
         try:
-            _windows_remote_input(event)
+            _remote_input(event)
         except RuntimeError as exc:
             raise HTTPException(status_code=501, detail=str(exc))
         except Exception as exc:
             raise HTTPException(status_code=500, detail="Impossibile inviare l’input al PC.") from exc
-        if event["type"] == "mouse_button" and event["button"] == "left":
-            pair["remote_mouse_down"] = event["down"]
     return {"ok": True}
 
 
-def _feyora_helper_page(token, language="it", message="", epic_login_url=""):
-    english = not str(language).lower().startswith("it")
-    tr = (lambda it, en: en) if english else (lambda it, en: it)
+def _helper_accounts(pair):
+    """Da dove arriva ogni libreria: account collegato, client su questo PC, o niente."""
+    linked = pair.get("status") == "complete" or (pair.get("existing_accounts") or {}).get("steam")
+    steam = ("linked" if linked else "key" if pair.get("steam_id")
+             else "local" if steam_local.available(_steam_folder()) else "none")
+    epic = ("linked" if epic_account.is_connected()
+            else "local" if epic_local.available(scanner._epic_data_dir()) else "none")
+    if sys.platform == "win32":
+        xbox = "app"
+    else:
+        xbox = ("nexus" if xbox_library.available()
+                else "signin" if scanner.nexus_launcher() else "missing")
+    return {"steam": steam, "epic": epic, "xbox": xbox}
+
+
+def _feyora_helper_page(token, language="it", message="", epic_login_url="", failed=False):
+    accent = _settings_with_defaults(load_data()).get("accent")
     pair = _steam_pair_is_current(token)
     if not pair:
-        return "<!doctype html><html><meta charset=utf-8><title>FEYORA Helper</title><p>Sessione scaduta. Torna a FEYORA e genera un nuovo QR.</p></html>"
+        return helper_page.expired(language, accent)
+    return helper_page.render(
+        token, language, accent=accent, accounts=_helper_accounts(pair), files=EMU_HELPER_FILES,
+        statuses=_helper_system_file_statuses(), remote=pair.get("remote_enabled"),
+        remote_available=_remote_available(), section=pair.get("section", ""), message=message,
+        failed=failed, epic_login_url=epic_login_url,
+        photos=screenshots.listing()[:HELPER_PHOTOS])
 
-    steam_verified = bool(pair.get("steam_id"))
-    steam_connected = pair.get("status") == "complete" or bool((pair.get("existing_accounts") or {}).get("steam"))
-    steam_state = tr("Connesso a FEYORA", "Connected to FEYORA") if steam_connected else (tr("Accesso verificato", "Sign-in verified") if steam_verified else tr("Non connesso", "Not connected"))
-    if steam_connected:
-        steam_action = f'<span class="state-pill connected">✓ {tr("Connesso", "Connected")}</span>'
-    elif steam_verified:
-        steam_action = f'<span class="state-pill pending">{tr("Completa configurazione", "Finish setup")}</span>'
-    else:
-        steam_action = f'<a class="primary" href="/login/{token}">{tr("Connetti a Steam", "Connect to Steam")}</a>'
 
-    key_form = ""
-    if steam_verified and pair.get("status") != "complete":
-        key_form = f'''<section class="key-panel"><h2>{tr("Completa il collegamento Steam", "Finish connecting Steam")}</h2><p>{tr("Crea o recupera la tua chiave Web API Steam.", "Create or retrieve your Steam Web API key.")}</p>
-<form method="post" action="/save-key/{token}" autocomplete="off"><label for="steam-api-key">{tr("Chiave Web API Steam", "Steam Web API key")}</label>
-<input id="steam-api-key" name="key" type="password" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="32" maxlength="32" pattern="[a-fA-F0-9]{{32}}" placeholder="32 caratteri">
-<button class="primary" type="submit">{tr("Verifica e collega", "Verify and connect")}</button></form>
-<a class="secondary" href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">{tr("Apri la pagina API di Steam", "Open Steam API page")}</a>
-<small>{tr("Attenzione: la chiave viene inviata tramite HTTP sulla rete Wi-Fi locale. Usalo solo su una rete fidata; puoi revocarla dalla pagina Steam. La chiave viene salvata solo sul PC.", "Warning: the key is sent over HTTP on your local Wi-Fi. Use only on a trusted network; you can revoke it on Steam. The key is saved only on the PC.")}</small></section>'''
+@steam_pair_app.get("/photo/{name}/{token}")
+def helper_photo(name: str, token: str, small: bool = False, download: bool = False):
+    if not _steam_pair_is_current(token):
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    response = _screenshot_response(name, small)
+    if download:
+        response.headers["Content-Disposition"] = (
+            "attachment; filename*=UTF-8''" + urllib.parse.quote(name, safe=""))
+    return response
 
-    notice = html.escape(message) if message else (
-        tr("Grande! Steam è connesso a FEYORA.", "Great! Steam is connected to FEYORA.") if pair.get("status") == "complete" else
-        (tr("Accesso Steam verificato. Completa il passaggio della chiave API qui sotto.", "Steam sign-in verified. Finish the API key step below.") if steam_verified else
-         tr("Qui puoi vedere gli account collegati e avviare la configurazione disponibile.", "See connected accounts and start an available setup here.")))
-    epic_connected = epic_account.is_connected()
-    notice_class = "ok" if epic_connected else "error" if message else ("ok" if pair.get("status") == "complete" else "")
-    epic_status = tr("Account Epic collegato a FEYORA.", "Epic account connected to FEYORA.") if epic_connected else tr("Accedi a Epic dal browser, poi incolla qui il codice di ritorno.", "Sign in to Epic in your browser, then paste the return code here.")
-    epic_state = tr("Connesso a FEYORA", "Connected to FEYORA") if epic_connected else tr("Non connesso", "Not connected")
-    if epic_connected:
-        epic_action = f'<span class="state-pill connected">{tr("Già collegato", "Already connected")}</span>'
-    elif epic_login_url:
-        login_href = html.escape(epic_login_url, quote=True)
-        epic_action = f'''<a class="primary" href="{login_href}" target="_blank" rel="noopener noreferrer">{tr("Apri Epic e accedi", "Open Epic and sign in")}</a>
-<form class="epic-code-form" method="post" action="/epic/submit/{token}"><label for="epic-callback">{tr("Codice o URL di ritorno Epic", "Epic return code or URL")}</label>
-<input id="epic-callback" name="callback" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="4096" placeholder="authorizationCode Epic">
-<button class="primary" type="submit">{tr("Completa il collegamento", "Finish connecting")}</button>
-<small>{tr("Dopo l'accesso, copia l'URL mostrato dal browser (o il solo codice) e incollalo qui. Il codice è monouso; i token restano sul PC.", "After signing in, copy the URL shown by the browser (or just its code) and paste it here. The code is single-use; tokens stay on this PC.")}</small></form>'''
-    else:
-        epic_action = f'<form method="post" action="/epic/start/{token}"><button class="primary" type="submit">{tr("Collega Epic Games", "Connect Epic Games")}</button></form>'
-    xbox_status = tr("Integrazione non ancora disponibile", "Integration not available yet")
-    return f"""<!doctype html><html lang="{'en' if english else 'it'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>FEYORA Helper</title>
-<style>*{{box-sizing:border-box}}body{{margin:0;padding:22px;background:#0b0e14;color:#f1f0f7;font:16px/1.5 Manrope,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}}main{{width:min(100%,780px);padding:clamp(22px,5vw,40px);border:1px solid #343943;border-radius:24px;background:#171a22;box-shadow:0 24px 70px #0009}}.brand{{display:flex;align-items:center;gap:11px;color:#c8bfff;font:800 14px Sora,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase}}.brand-icon{{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;background:#28243b;color:#c8bfff;font-size:21px}}h1{{margin:24px 0 8px;font:800 clamp(1.45rem,5vw,2rem)/1.2 Sora,system-ui,sans-serif}}h2{{font:750 1.1rem/1.3 Sora,system-ui,sans-serif}}p{{color:#b8b8c5;line-height:1.55}}.notice{{margin:18px 0;padding:12px 15px;border:1px solid #343943;border-radius:13px;background:#11141b;color:#dedce8}}.ok{{color:#9de2b3;border-color:#385845}}.error{{color:#ffb4ab;border-color:#70413e}}.stores{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px;margin-top:18px}}.store{{min-width:0;padding:17px;border:1px solid #343943;border-radius:16px;background:#11141b}}.store-head{{display:flex;align-items:center;justify-content:space-between;gap:8px}}.store h2{{margin:0}}.store p{{min-height:44px;margin:9px 0 12px;font-size:13px}}.state-pill{{display:inline-flex;align-items:center;justify-content:center;min-height:28px;padding:5px 9px;border-radius:999px;background:#292c35;color:#c1c0cb;font-size:11px;font-weight:800;white-space:nowrap}}.state-pill.connected{{background:#203a2d;color:#a6e7b7}}.state-pill.pending{{background:#3c3523;color:#f1d995}}a,button{{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:10px 0 0;padding:13px 16px;border:1px solid transparent;border-radius:12px;background:#c8bfff;color:#211d31;font:750 14px Sora,system-ui,sans-serif;text-decoration:none;cursor:pointer}}a:focus-visible,button:focus-visible,input:focus-visible{{outline:3px solid #9f91ff;outline-offset:3px}}button:disabled{{background:#292c35;color:#777986;cursor:not-allowed}}.key-panel{{margin-top:18px;padding:20px;border:1px solid #454957;border-radius:16px;background:#11141b}}.key-panel h2{{margin:0}}label{{display:block;margin:12px 0 7px;color:#f1f0f7;font-weight:700}}input{{width:100%;padding:14px;border:1px solid #454957;border-radius:12px;background:#0b0e14;color:#f1f0f7;font-size:1rem}}.secondary{{border-color:#454957;background:#20232d;color:#e5e1f3}}small,.footnote{{display:block;margin-top:12px;color:#a5a5b2;line-height:1.5;font-size:12px}}@media(max-width:520px){{body{{padding:12px}}main{{padding:21px 17px;border-radius:19px}}}}</style></head><body><main>
-<div class="brand"><span class="brand-icon" aria-hidden="true">✦</span><span>FEYORA HELPER</span></div>
-<style>
-@keyframes helper-enter {{ from {{ opacity: 0; transform: translateY(10px) scale(.99); }} to {{ opacity: 1; transform: translateY(0) scale(1); }} }}
-@keyframes helper-card-enter {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: translateY(0); }} }}
-main {{ animation: helper-enter .28s cubic-bezier(.2,.8,.2,1) both; }}
-.store {{ animation: helper-card-enter .3s cubic-bezier(.2,.8,.2,1) both; transition: transform .18s ease, border-color .18s ease, background .18s ease; }}
-.store:nth-child(2) {{ animation-delay: 50ms; }} .store:nth-child(3) {{ animation-delay: 100ms; }}
-.store:hover {{ transform: translateY(-2px); border-color: #625d78; }}
-a,button {{ transition: transform .16s ease, filter .16s ease, box-shadow .16s ease; }}
-a:hover,button:not(:disabled):hover {{ transform: translateY(-1px); filter: brightness(1.07); box-shadow: 0 7px 20px #0004; }}
-a:active,button:not(:disabled):active {{ transform: scale(.985); }}
-.notice {{ animation: helper-card-enter .24s ease-out both; }}
-@media (prefers-reduced-motion: reduce) {{ *,*::before,*::after {{ animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }} }}
-</style>
-<h1>{tr("Accedi ai tuoi store con FEYORA Helper", "Sign in to your stores with FEYORA Helper")}</h1>
-<p>{tr("Scegli uno store e controlla qui quali account sono già collegati. Per Steam, l’accesso avviene direttamente sul sito ufficiale: FEYORA non riceve la password né i codici Steam Guard.", "Choose a store and check which accounts are connected. Steam sign-in happens on its official website: FEYORA never receives your password or Steam Guard codes.")}</p>
-<p class="notice {notice_class}" role="status">{notice}</p>
-<section class="stores" aria-label="{tr('Account store', 'Store accounts')}">
-<article class="store"><div class="store-head"><h2>Steam</h2><span class="state-pill {'connected' if steam_connected else 'pending' if steam_verified else ''}">{steam_state}</span></div><p>{tr("Collega il tuo account Steam e abilita la libreria.", "Connect your Steam account and enable its library.")}</p>{steam_action}</article>
-<article class="store"><div class="store-head"><h2>Epic Games</h2><span class="state-pill {'connected' if epic_connected else ''}">{epic_state}</span></div><p>{epic_status}</p>{epic_action}</article>
-<article class="store"><div class="store-head"><h2>Xbox</h2><span class="state-pill">{tr("Non connesso", "Not connected")}</span></div><p>{xbox_status}</p><button type="button" disabled>{tr("Connetti a Xbox", "Connect to Xbox")}</button></article>
-</section>{_helper_remote_control_panel(token, language)}{key_form}{_helper_system_files_panel(token, language)}<p class="footnote">{tr("Puoi chiudere questa pagina dopo aver completato la configurazione.", "You can close this page after completing setup.")}</p></main></body></html>"""
+
+@steam_pair_app.get("/backup/{token}")
+def helper_backup(token: str):
+    if not _steam_pair_is_current(token):
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    content = settings_backup.export(load_data(), DEFAULT_DATA["settings"])
+    return Response(content, media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="{settings_backup.filename()}"'})
+
+
+def _restore_backup(content):
+    with DATA_LOCK:
+        data = load_data()
+        settings_backup.merge(data, content)
+        save_data(data)
+    for game in content["custom_games"]:
+        try:    # le app che su questo computer non ci sono restano fuori
+            custom_add({"desktop_id": game["desktop_id"]} if game.get("desktop_id")
+                       else {"path": game.get("launch_exe") or os.devnull, "name": game.get("name")})
+        except HTTPException:
+            pass
+    current, wanted = _settings_with_defaults(load_data()), content["settings"]
+    # Quelle dell'HUD lo riavviano: solo se cambiano, e senza far fallire il resto.
+    hud = {name: value for name in list(wanted) if name.startswith("hud_")
+           and (value := wanted.pop(name)) != current.get(name)}
+    with DATA_LOCK:     # le chiavi non passano da update_settings
+        data = load_data()
+        data.setdefault("settings", {}).update(
+            {name: wanted.pop(name) for name in settings_backup.KEYS if name in wanted})
+        save_data(data)
+    update_settings(wanted)
+    if hud:
+        try:
+            update_settings(hud)
+        except HTTPException:
+            logging.warning("Impostazioni HUD del backup non applicabili in questa sessione")
+
+
+@steam_pair_app.post("/backup/restore/{token}")
+async def helper_restore(token: str, request: Request):
+    pair = _steam_pair_is_current(token)
+    if not pair:
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    english = helper_page.english(request.headers.get("accept-language", "it"))
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > settings_backup.MAX_BYTES:
+            raise HTTPException(status_code=413, detail="The file is too large." if english
+                                else "Il file è troppo grande.")
+    try:
+        content = settings_backup.read(raw, DEFAULT_DATA["settings"])
+    except ValueError as exc:
+        messages = {"newer": ("Questo backup viene da un FEYORA più recente: aggiornalo e riprova.",
+                              "This backup comes from a newer FEYORA: update it and try again."),
+                    "not_backup": ("Questo file non è un backup di FEYORA.",
+                                   "This file is not a FEYORA backup.")}
+        raise HTTPException(status_code=400, detail=messages[str(exc)][english]) from exc
+    await asyncio.to_thread(_restore_backup, content)
+    with _steam_setup_lock:
+        pair["restored"] = pair.get("restored", 0) + 1
+    return {"ok": True, "message": "Backup restored: FEYORA is already using it." if english
+            else "Backup ripristinato: FEYORA lo sta già usando."}
 
 
 @steam_pair_app.post("/emu/upload/{token}")
 async def helper_upload_system_file(token: str, request: Request):
-    if not _steam_pair_is_current(token):
+    pair = _steam_pair_is_current(token)
+    if not pair:
         raise HTTPException(status_code=404, detail="Sessione Helper scaduta. Genera un nuovo QR da FEYORA.")
     kind = request.query_params.get("kind", "")
     spec = EMU_HELPER_FILES.get(kind)
@@ -1973,12 +2552,9 @@ async def helper_upload_system_file(token: str, request: Request):
         if executable:
             executable_dir = os.path.dirname(executable)
             _integrate_staged_emulator_files(emulator_for_kind, executable_dir)
-            if emulator_for_kind == "duckstation":
-                target_path = os.path.join(executable_dir, "bios", target_name)
-            elif emulator_for_kind == "pcsx2":
-                target_path = os.path.join(executable_dir, "bios", target_name)
-            else:
-                target_path = os.path.join(executable_dir, "keys.txt")
+            target_path = os.path.join(_emulator_system_dir(emulator_for_kind, {
+                "duckstation": "bios", "pcsx2": "bios", "cemu": "", "retroarch": "system",
+            }[emulator_for_kind]), target_name)
             integrated = True
     language = request.headers.get("accept-language", "it")
     if str(language).lower().startswith("it"):
@@ -1986,57 +2562,179 @@ async def helper_upload_system_file(token: str, request: Request):
         if kind == "rpcs3_firmware":
             message = "Firmware ricevuto. RPCS3 richiede ancora l’installazione manuale dal suo menu File."
         elif kind == "pcsx2_bios":
-            message += " Al primo avvio seleziona il BIOS rilevato nella procedura guidata."
+            message += (" PCSX2 lo usa da solo." if LINUX_EMULATORS else
+                        " Al primo avvio seleziona il BIOS rilevato nella procedura guidata.")
     else:
         message = "File copied to the emulator folder." if integrated else "File received by FEYORA; it will be copied when you install the emulator."
         if kind == "rpcs3_firmware":
             message = "Firmware received. RPCS3 still requires manual installation from its File menu."
         elif kind == "pcsx2_bios":
-            message += " Select the detected BIOS in the first-run wizard."
+            message += (" PCSX2 uses it by itself." if LINUX_EMULATORS else
+                        " Select the detected BIOS in the first-run wizard.")
+    with _steam_setup_lock:
+        pair["system_files"] = pair.get("system_files", 0) + 1
     return {"ok": True, "message": message, "path": target_path, "size": total,
             "integrated": integrated, "statuses": _helper_system_file_statuses()}
 
 
-def _steam_connect_page(token, language="it", message=""):
-    return _feyora_helper_page(token, language, message)
+ROM_FREE_SPACE = 512 * 1024 * 1024      # da lasciare libero sul disco
 
 
-def _steam_connect_page_legacy(token, language="it", message=""):
-    english = not str(language).lower().startswith("it")
-    tr = (lambda it, en: en) if english else (lambda it, en: it)
+def _rom_folder(place, english, create=False):
+    """La cartella dei giochi di quella console; se manca, ~/ROM/<console>, che entra in libreria."""
+    platform, _separator, folder = place.partition("/")
+    with DATA_LOCK:
+        data = load_data()
+        config = (_settings_with_defaults(data).get("emulation") or {}).get(platform) or {}
+        chosen = str(config.get("games_dir") or "").strip()
+        root = chosen or os.path.join(os.path.expanduser("~"), "ROM", EMU_PLATFORMS[platform]["label"])
+        if chosen and not os.path.isdir(chosen):    # per esempio un disco scollegato
+            raise HTTPException(status_code=409, detail=(
+                f"The games folder is not available: {chosen}" if english
+                else f"La cartella dei giochi non è disponibile: {chosen}"))
+        target = os.path.join(root, folder) if folder else root
+        if create:
+            os.makedirs(target, exist_ok=True)
+            if not chosen:
+                data.setdefault("settings", {}).setdefault("emulation", {}).setdefault(
+                    platform, {})["games_dir"] = os.path.realpath(root)
+                save_data(data)
+                _configure_emulator(platform, _settings_with_defaults(data), new_folder=True)
+    return target
+
+
+def _rom_target(place, name, size, english, create=False):
+    """Dove andra' il file, dopo aver controllato nome, spazio e doppioni. (percorso, c'e' gia')"""
+    if place not in rom_library.places(name, EMU_PLATFORMS):
+        raise HTTPException(status_code=400, detail=(
+            "This file does not belong to that console." if english
+            else "Questo file non è adatto a quella console."))
+    folder = _rom_folder(place, english, create)
+    target = os.path.join(folder, name)
+    if os.path.lexists(target):
+        if os.path.isfile(target) and os.path.getsize(target) == size:
+            return target, True
+        raise HTTPException(status_code=409, detail=(
+            f"A different file named “{name}” is already there." if english
+            else f"C’è già un altro file di nome “{name}”."))
+    existing = folder
+    while not os.path.isdir(existing):
+        existing = os.path.dirname(existing)
+    if shutil.disk_usage(existing).free < size + ROM_FREE_SPACE:
+        raise HTTPException(status_code=507, detail=(
+            "There is not enough free space on the PC." if english
+            else "Sul PC non c’è abbastanza spazio libero."))
+    return target, False
+
+
+def _rom_request(token, request):
     pair = _steam_pair_is_current(token)
     if not pair:
-        return "<!doctype html><meta charset=utf-8><title>FEYORA</title><p>Sessione scaduta. Torna a FEYORA e genera un nuovo QR.</p>"
-    connected = bool(pair.get("steam_id"))
-    success = pair.get("status") == "complete"
-    key_form = ""
-    if connected and not success:
-        key_form = f'''<section><p>{tr('Crea o recupera la tua chiave Web API Steam.', 'Create or retrieve your Steam Web API key.')}</p>
-<form method="post" action="/save-key/{token}" autocomplete="off"><label for="steam-api-key">{tr('Chiave Web API Steam', 'Steam Web API key')}</label>
-<input id="steam-api-key" name="key" type="password" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="32" maxlength="32" pattern="[a-fA-F0-9]{{32}}" placeholder="32 caratteri">
-<button type="submit">{tr('Verifica e collega', 'Verify and connect')}</button></form>
-<small>{tr('Attenzione: la chiave viene inviata tramite HTTP sulla rete Wi-Fi locale. Usalo solo su una rete fidata; puoi revocarla dalla pagina Steam.', 'Warning: the key is sent over HTTP on your local Wi-Fi. Use only on a trusted network; you can revoke it on Steam.')}</small></section>'''
-    body = f"""<!doctype html><html lang="{'en' if english else 'it'}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FEYORA · Steam</title>
-<style>*{{box-sizing:border-box}}body{{margin:0;padding:22px;background:#0b0e14;color:#f1f0f7;font:16px/1.5 Manrope,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}}main{{width:min(92vw,520px);padding:clamp(24px,6vw,40px);border:1px solid #343943;border-radius:24px;background:#171a22;box-shadow:0 24px 70px #0009}}.brand{{display:flex;align-items:center;gap:10px;color:#c8bfff;font:700 14px Sora,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase}}.brand-icon{{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:#28243b;color:#c8bfff;font-size:20px}}h1{{margin:24px 0 12px;font:700 clamp(1.45rem,5vw,1.8rem)/1.2 Sora,system-ui,sans-serif}}p{{color:#b8b8c5;line-height:1.55}}a,button{{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;margin:12px 0;padding:14px 18px;border:1px solid transparent;border-radius:14px;background:#c8bfff;color:#211d31;font:700 15px Sora,system-ui,sans-serif;text-decoration:none;cursor:pointer}}a:focus-visible,button:focus-visible,input:focus-visible{{outline:3px solid #9f91ff;outline-offset:3px}}section{{margin-top:18px;padding:18px;border:1px solid #343943;border-radius:16px;background:#11141b}}label{{display:block;margin:12px 0 7px;color:#f1f0f7;font-weight:700}}input{{width:100%;padding:14px;border:1px solid #454957;border-radius:12px;background:#0b0e14;color:#f1f0f7;font-size:1rem}}small{{display:block;margin-top:12px;color:#a5a5b2;line-height:1.5}}.ok{{color:#9de2b3}}.error{{color:#ffb4ab}}[hidden]{{display:none!important}}</style><main>
-<div class="brand"><span class="brand-icon">✦</span><span>FEYORA <span aria-hidden="true">·</span> STEAM</span></div>
-<h1>{tr('Collega Steam a FEYORA', 'Connect Steam to FEYORA')}</h1>
-<p>{tr('L’accesso avviene direttamente su Steam. FEYORA non riceve né vede la tua password o i codici Steam Guard.', 'Sign-in happens directly on Steam. FEYORA never receives your password or Steam Guard codes.')}</p>
-<p id="message" class="{'ok' if success else 'error' if message else ''}">{html.escape(message) if message else (tr('Grande! il tuo Steam è connesso!', 'Great! Your Steam is connected!') if success else (tr('Account Steam verificato. Ora crea o recupera la chiave Web API.', 'Steam account verified. Now create or retrieve your Web API key.') if connected else tr('Primo passaggio: accedi con Steam.', 'Step one: sign in with Steam.')))}</p>
-<a href="/login/{token}" {'hidden' if connected or success else ''}>{tr('Accedi con Steam', 'Sign in with Steam')}</a>
-<section {'hidden' if not connected or success else ''}><p>{tr('Apri la pagina ufficiale Steam. Dopo aver creato la chiave, inseriscila nel dialogo FEYORA sul PC: non viene inviata attraverso la rete Wi-Fi.', 'Open Steam’s official page. After creating the key, enter it in FEYORA on the PC; it is not sent over Wi-Fi.')}</p>
-<a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">{tr('Apri la pagina API di Steam', 'Open Steam API page')}</a>
-<small>{tr('I dettagli dei giochi del profilo devono essere pubblici. La chiave resta sul PC.', 'Your profile game details must be public. The key stays on this PC.')}</small></section>
-{key_form}
-<p><small>{tr('Puoi chiudere questa pagina dopo il messaggio di conferma.', 'You can close this page after the confirmation.')}</small></p></main></html>"""
-    if connected and not success:
-        # Hide the legacy explanatory block; the following block contains the phone form.
-        body = body.replace("<section ", "<section hidden ", 1)
-    return body
+        raise HTTPException(status_code=404, detail="Sessione Helper scaduta.")
+    english = helper_page.english(request.headers.get("accept-language", "it"))
+    name = rom_library.safe_name(request.query_params.get("filename", ""))
+    size = request.query_params.get("size", "")
+    if not name:
+        raise HTTPException(status_code=400, detail=(
+            "Rename the file: some characters are not allowed." if english
+            else "Rinomina il file: contiene caratteri non ammessi."))
+    if not re.fullmatch(r"[1-9]\d{0,14}", size, re.A):
+        raise HTTPException(status_code=400, detail="The file is empty." if english else "Il file è vuoto.")
+    return pair, english, name, int(size), request.query_params.get("place", "")
+
+
+@steam_pair_app.post("/rom/check/{token}")
+async def helper_check_rom(token: str, request: Request):
+    """Prima dell'invio: di quale console e' il gioco e se puo' arrivare. Nel corpo, il suo inizio."""
+    _pair, english, name, size, place = _rom_request(token, request)
+    if place:
+        _target, exists = _rom_target(place, name, size, english)
+        return {"place": place, "exists": exists}
+    head = b""
+    async for chunk in request.stream():
+        head += chunk
+        if len(head) > rom_library.HEAD_BYTES:
+            raise HTTPException(status_code=413, detail="Richiesta troppo grande.")
+    try:
+        place = await asyncio.to_thread(rom_library.recognise, name, head, size, EMU_PLATFORMS)
+    except ValueError as exc:
+        detail = {"archive": ("Estrai prima lo ZIP: questo emulatore non lo legge.",
+                              "Extract the ZIP first: this emulator cannot read it."),
+                  "unsupported": ("Non è un gioco per gli emulatori di FEYORA.",
+                                  "This is not a game for FEYORA’s emulators.")}[str(exc)][english]
+        raise HTTPException(status_code=400, detail=detail) from exc
+    return {"place": place, "choices": [
+        {"id": item, "label": rom_library.label(item, EMU_PLATFORMS)}
+        for item in rom_library.places(name, EMU_PLATFORMS)]}
+
+
+@steam_pair_app.post("/rom/upload/{token}")
+async def helper_upload_rom(token: str, request: Request):
+    pair, english, name, size, place = _rom_request(token, request)
+    broken = HTTPException(status_code=507, detail=(
+        "The PC could not save the file. Check the disk and try again." if english
+        else "Il PC non è riuscito a salvare il file. Controlla il disco e riprova."))
+    temporary = ""
+    try:
+        target, exists = _rom_target(place, name, size, english, create=True)
+        if exists:
+            raise HTTPException(status_code=409, detail="It is already there." if english else "C’è già.")
+        # Accanto alla destinazione, cosi' alla fine basta rinominarlo; la libreria non lo vede.
+        folder = os.path.dirname(target)
+        for old in glob.glob(os.path.join(glob.escape(folder), ".feyora-*.part")):
+            if time.time() - os.path.getmtime(old) > 24 * 3600:     # PC spento durante un invio
+                os.remove(old)
+        temporary = os.path.join(folder, f".feyora-{secrets.token_hex(8)}.part")
+        received, touched = 0, time.monotonic()
+        with open(temporary, "xb") as output:
+            async for chunk in request.stream():
+                received += len(chunk)
+                if received > size:
+                    break
+                output.write(chunk)
+                if time.monotonic() - touched > 30:     # un invio lungo tiene aperta la sessione
+                    touched = time.monotonic()
+                    _helper_touch(pair)
+            output.flush()
+            await asyncio.to_thread(os.fsync, output.fileno())
+        if received != size:
+            raise HTTPException(status_code=400, detail=(
+                "The file did not arrive whole. Try again." if english
+                else "Il file non è arrivato intero. Riprova."))
+        if os.path.lexists(target):
+            raise HTTPException(status_code=409, detail="It is already there." if english else "C’è già.")
+        os.rename(temporary, target)
+        temporary = ""
+    except OSError as exc:
+        logging.warning("Gioco dal telefono non salvato: %s", exc)
+        raise broken from exc
+    finally:
+        if temporary:
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
+    with _steam_setup_lock:
+        pair["roms"] = pair.get("roms", 0) + 1
+    platform = place.partition("/")[0]
+    _folder, executable = await asyncio.to_thread(_emulator_paths, platform)
+    emulator = EMU_EXECUTABLES.get(EMU_PLATFORMS[platform]["emulator"], ("DuckStation",))[0]
+    label = rom_library.label(place, EMU_PLATFORMS)
+    message = f"Added to {label}." if english else f"Aggiunto a {label}."
+    missing = rom_library.missing_files(target)
+    if place != "retroarch" and rom_library.is_orphan(target, EMU_PLATFORMS[platform]["extensions"]):
+        missing = [".cue"]
+    if missing:
+        message += (" Still needed: " if english else " Servono ancora: ") + ", ".join(missing[:4]) + "."
+    elif not executable:
+        message += (f" To play, install {emulator} in Manage emulators." if english
+                    else f" Per giocare installa {emulator} in Gestione emulatori.")
+    return {"ok": True, "message": message, "complete": not missing}
 
 
 @steam_pair_app.get("/connect/{token}")
 async def steam_pair_home(token: str, request: Request):
-    return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it")))
+    return HTMLResponse(_feyora_helper_page(token, request.headers.get("accept-language", "it")))
 
 
 @steam_pair_app.post("/epic/start/{token}")
@@ -2062,13 +2760,13 @@ async def epic_helper_submit(token: str, request: Request):
     value = (form.get("callback", [""])[0] or "").strip()
     if not value or len(value) > 4096:
         raise HTTPException(status_code=400, detail="Codice di ritorno Epic non valido.")
-    language = request.headers.get("accept-language", "it")
+    language, failed = request.headers.get("accept-language", "it"), False
     try:
         epic_account.finish_login(value)
         message = "Grande! Epic è collegato a FEYORA." if str(language).lower().startswith("it") else "Great! Epic is connected to FEYORA."
     except ValueError as exc:
-        message = str(exc)
-    return HTMLResponse(_feyora_helper_page(token, language, message))
+        message, failed = str(exc), True
+    return HTMLResponse(_feyora_helper_page(token, language, message, failed=failed))
 
 
 @steam_pair_app.get("/login/{token}")
@@ -2108,13 +2806,13 @@ async def steam_pair_callback(token: str, request: Request):
             or not valid_endpoint
             or not match or identity != claimed_id
             or params.get("openid.return_to") != callback):
-        return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"),
-                                                "Risposta di accesso Steam non valida. Riprova."), status_code=400)
+        return HTMLResponse(_feyora_helper_page(token, request.headers.get("accept-language", "it"),
+                                                "Risposta di accesso Steam non valida. Riprova.", failed=True), status_code=400)
     nonce = params.get("openid.response_nonce", "")
     with _steam_setup_lock:
         if not nonce or len(nonce) > 128 or nonce in pair["nonces"]:
-            return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"),
-                                                    "Questa risposta di accesso è già stata usata."), status_code=400)
+            return HTMLResponse(_feyora_helper_page(token, request.headers.get("accept-language", "it"),
+                                                    "Questa risposta di accesso è già stata usata.", failed=True), status_code=400)
         pair["nonces"].add(nonce)
     verify = dict(params)
     verify["openid.mode"] = "check_authentication"
@@ -2125,8 +2823,8 @@ async def steam_pair_callback(token: str, request: Request):
     except Exception:
         valid = False
     if not valid:
-        return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"),
-                                                "Steam non ha confermato l’accesso. Riprova."), status_code=400)
+        return HTMLResponse(_feyora_helper_page(token, request.headers.get("accept-language", "it"),
+                                                "Steam non ha confermato l’accesso. Riprova.", failed=True), status_code=400)
     with _steam_setup_lock:
         pair["steam_id"] = match.group(1)
         pair["status"] = "steam_connected"
@@ -2149,28 +2847,58 @@ async def steam_pair_save_key(token: str, request: Request):
     try:
         _steam_setup_apply_key(pair, key)
     except HTTPException as exc:
-        return HTMLResponse(_steam_connect_page(token, request.headers.get("accept-language", "it"), exc.detail),
+        return HTMLResponse(_feyora_helper_page(token, request.headers.get("accept-language", "it"), exc.detail,
+                                                failed=True),
                             status_code=exc.status_code)
     return RedirectResponse(f"/connect/{token}", status_code=303)
 
 
+def _helper_socket():
+    """Sempre la stessa porta, cosi' basta aprirla una volta nel firewall; se occupata, un'altra."""
+    for port in (helper_firewall.PORT, 0):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name != "nt":     # su Windows permetterebbe a un altro programma di prendersela
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("0.0.0.0", port))
+            sock.listen(8)
+            return sock
+        except OSError:
+            sock.close()
+            if not port:
+                raise
+
+
+def _helper_answer(pair):
+    url = f"{pair['base_url']}/connect/{pair['token']}"
+    qr = segno.make(url)
+    return {"ok": True, "url": url,
+            "qr_data_uri": qr.png_data_uri(scale=10, border=4, dark="#111827", light="#ffffff"),
+            "expires_in": max(0, int(pair["expires"] - time.time())),
+            "firewall": bool(helper_firewall.blocker(pair["port"], pair["network"]))}
+
+
 @app.post("/api/steam/setup/start")
-def steam_setup_start():
+def steam_setup_start(payload: Dict[str, Any] = Body(default={})):
+    """Apre FEYORA Helper, o ritrova la sessione aperta: il QR gia' scansionato resta valido."""
     global _steam_setup
-    with _steam_setup_lock:
-        active = _steam_setup
-    if active:
-        _steam_pair_stop(active["token"])
+    section = str(payload.get("section") or "")
     ip, network = _steam_lan_address()
     if not ip:
         raise HTTPException(status_code=503, detail="Nessun indirizzo IPv4 locale disponibile. Collega il PC alla stessa rete del telefono.")
+    with _steam_setup_lock:
+        active = _steam_setup
+        if (active and active["ip"] == ip and active["status"] != "complete"
+                and active["expires"] - time.time() > 120):
+            active["section"] = section
+            return _helper_answer(active)
+    if active:
+        _steam_pair_stop(active["token"])
+        active["thread"].join(timeout=3)    # libera la porta, che va riusata
     token = secrets.token_urlsafe(32)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        sock.bind(("0.0.0.0", 0))
-        sock.listen(8)
+        sock = _helper_socket()
     except OSError as exc:
-        sock.close()
         raise HTTPException(status_code=503, detail=f"Non posso aprire una porta temporanea sulla rete locale: {exc}")
     port = sock.getsockname()[1]
     base_url = f"http://{ip}:{port}"
@@ -2178,35 +2906,28 @@ def steam_setup_start():
                             log_level="warning", access_log=False, http="h11", ws="none", lifespan="off")
     pair_server = uvicorn.Server(config)
     saved_settings = _settings_with_defaults(load_data())
-    existing_accounts = {
-        "steam": bool(saved_settings.get("steam_id") and saved_settings.get("steam_web_api_key")),
-        "epic": False,
-        "xbox": False,
-    }
+    now = time.time()
     pair = {"token": token, "ip": ip, "network": network, "port": port, "base_url": base_url,
-            "expires": time.time() + 600, "status": "waiting", "steam_id": "", "nonces": set(),
-            "remote_enabled": False, "remote_mouse_down": False,
+            "started": now, "expires": now + HELPER_IDLE_SECONDS, "status": "waiting",
+            "steam_id": "", "nonces": set(), "seen": False, "section": section,
+            "remote_enabled": False,
             "remote_window_started": time.monotonic(), "remote_request_count": 0,
-            "existing_accounts": existing_accounts, "key_attempts": 0, "completed_at": 0,
-            "server": pair_server, "socket": sock}
+            "existing_accounts": {"steam": bool(saved_settings.get("steam_id")
+                                                and saved_settings.get("steam_web_api_key"))},
+            "key_attempts": 0, "completed_at": 0, "server": pair_server, "socket": sock}
+    thread = pair["thread"] = threading.Thread(
+        target=pair_server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
     with _steam_setup_lock:
         _steam_setup = pair
-    thread = threading.Thread(target=pair_server.run, kwargs={"sockets": [sock]}, daemon=True)
-    pair["thread"] = thread
-    thread.start()
     deadline = time.time() + 5
     while not pair_server.started and thread.is_alive() and time.time() < deadline:
         time.sleep(0.025)
     if not pair_server.started:
         _steam_pair_stop(token)
-        raise HTTPException(status_code=503, detail="Il server QR non è partito. Verifica le autorizzazioni della rete privata di Windows.")
-    qr = segno.make(f"{base_url}/connect/{token}")
-    timer = threading.Timer(600, _steam_pair_stop, args=(token,))
-    timer.daemon = True
-    timer.start()
-    return {"ok": True, "url": f"{base_url}/connect/{token}",
-            "qr_data_uri": qr.png_data_uri(scale=10, border=4, dark="#111827", light="#ffffff"),
-            "expires_in": 600}
+        raise HTTPException(status_code=503, detail="FEYORA Helper non è partito. Controlla le autorizzazioni di rete e riprova.")
+    _helper_expire(token)
+    return _helper_answer(pair)
 
 
 @app.get("/api/steam/setup/status")
@@ -2215,7 +2936,24 @@ def steam_setup_status():
         pair = _steam_setup
         if not pair:
             return {"status": "stopped"}
-        return {"status": pair["status"], "expires_in": max(0, int(pair["expires"] - time.time()))}
+        return {"status": pair["status"], "seen": pair["seen"], "restored": pair.get("restored", 0),
+                "roms": pair.get("roms", 0), "system_files": pair.get("system_files", 0),
+                "expires_in": max(0, int(pair["expires"] - time.time()))}
+
+
+@app.post("/api/helper/firewall")
+def helper_open_firewall():
+    """Apre la porta di FEYORA Helper alla sola rete locale: lo chiede l'utente con un tasto."""
+    with _steam_setup_lock:
+        pair = _steam_setup
+    if not pair:
+        raise HTTPException(status_code=400, detail="La sessione QR è scaduta. Riprova da FEYORA.")
+    port, network = pair["port"], pair["network"]
+    name = helper_firewall.blocker(port, network)
+    if name and not helper_firewall.allow(port, network):
+        return JSONResponse(status_code=409, content={
+            "ok": False, "command": helper_firewall.manual_command(name, port, network)})
+    return {"ok": True}
 
 
 @app.post("/api/steam/setup/complete")
@@ -2261,16 +2999,31 @@ def _steam_setup_apply_key(pair, key):
 
 @app.post("/api/steam/setup/stop")
 def steam_setup_stop():
-    _steam_pair_stop()
-    return {"ok": True}
+    """Chiusa la finestra del QR: se un telefono e' collegato, continua a usare la pagina."""
+    with _steam_setup_lock:
+        kept = bool(_steam_setup and _steam_setup["seen"] and _steam_setup["status"] != "complete")
+    if not kept:
+        _steam_pair_stop()
+    return {"ok": True, "kept": kept}
 
 @app.get("/api/steam/library")
 def steam_library():
     games = _steam_owned_games()
-    installed = {str(g.get("appid")) for g in scanner.scan_steam_games()}
+    installed = {str(g.get("appid")) for g in native_stores.get_provider("steam").installed_games()}
     result = [{"appid": str(g.get("appid", "")), "name": g.get("name") or f"Steam app {g.get('appid')}",
-               "playtime_forever": int(g.get("playtime_forever", 0) or 0)}
+               "playtime_forever": int(g.get("playtime_forever", 0) or 0), "cover_url": g.get("cover_url"),
+               "background_url": None}
               for g in games if str(g.get("appid", "")).isdigit() and str(g.get("appid")) not in installed]
+    try:
+        art = steam_local.details([g["appid"] for g in result])
+    except (requests.RequestException, ValueError):
+        art = {}
+    sizes = steam_appinfo.details(_steam_folder(), [g["appid"] for g in result])
+    for game in result:
+        found = art.get(game["appid"]) or {}
+        game["cover_url"] = game["cover_url"] or found.get("cover")
+        game["background_url"] = found.get("background")
+        game["size_bytes"] = (sizes.get(game["appid"]) or {}).get("size", 0)
     result.sort(key=lambda g: g["name"].casefold())
     return {"games": result, "total": len(result), "owned_total": len(games)}
 
@@ -2307,38 +3060,165 @@ def steam_library_set_key(payload: Dict[str, Any] = Body(...)):
 
 @app.post("/api/steam/install")
 def steam_library_install(payload: Dict[str, Any] = Body(...)):
+    """Su Linux Steam scarica da nascosto. Con piu' dischi e senza `place` risponde con la scelta.
+    `window` apre invece la finestra ufficiale."""
     appid = str(payload.get("appid", ""))
     if not appid.isdigit():
         raise HTTPException(status_code=400, detail="AppID Steam non valido.")
     owned = _steam_owned_games()
-    if not any(str(g.get("appid")) == appid for g in owned):
+    game = next((g for g in owned if str(g.get("appid")) == appid), None)
+    if not game:
         raise HTTPException(status_code=403, detail="Il gioco non risulta posseduto da questo account Steam.")
-    if not scanner._detect_steam_exe():
+    steam = native_stores.get_provider("steam")
+    if not steam.client_path():
         raise HTTPException(status_code=400, detail="Steam non risulta installato su questo PC.")
+    if sys.platform.startswith("linux"):
+        try:
+            if not payload.get("window"):
+                place = payload.get("place")
+                choice = installs.request(appid, game.get("name") or f"Steam app {appid}",
+                                          None if place is None else str(place))
+                return {"ok": choice is None, "background": True, **(choice or {})}
+            installs.forget(appid)
+        except (installs.InstallError, launch_options.OptionsError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
-        _open_uri(f"steam://install/{appid}")
+        _tell_overlay("client")
+        _open_uri(steam.install_uri(appid))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Impossibile aprire l'installazione Steam: {exc}")
+    return {"ok": True}
+
+
+@app.get("/api/installs")
+def list_installs():
+    """I download in corso nei client. Le partite non si disturbano: li' FEYORA non lo chiede."""
+    return {"downloads": installs.downloads() if sys.platform.startswith("linux") else []}
+
+
+@app.post("/api/updates/check")
+def check_game_updates():
+    """La Home lo chiede quando e' pronta; vale una volta sola per ogni avvio di FEYORA."""
+    if (not sys.platform.startswith("linux")
+            or _settings_with_defaults(load_data()).get("update_check") is False):
+        return {"opened": []}
+    try:
+        return {"opened": installs.check_updates(bool(hud_controller and hud_controller.has_overlay()))}
+    except (installs.InstallError, launch_options.OptionsError, OSError):
+        logging.exception("Controllo degli aggiornamenti non avviato")
+        return {"opened": []}
+
+
+@app.post("/api/installs/{action}")
+def manage_install(action: str, payload: Dict[str, Any] = Body(...)):
+    """open: mostra i download nel client; resume: riavvia il client nascosto, se e' chiuso;
+    forget: toglie una richiesta non riuscita."""
+    store = payload.get("store")
+    if not sys.platform.startswith("linux") or store not in ("steam", "epic", "xbox"):
+        raise HTTPException(status_code=404, detail="unsupported")
+    try:
+        if store == "steam" and action == "resume":
+            installs.start_steam()
+        elif store == "steam" and action == "forget":
+            installs.forget(str(payload.get("appid") or ""))
+        elif action in ("open", "resume"):
+            _tell_overlay("client")
+            if store == "steam":
+                _open_uri("steam://open/downloads")
+            else:
+                launcher = scanner.nexus_launcher() if store == "xbox" else scanner._detect_epic_exe()
+                if not launcher:
+                    raise installs.InstallError("failed")
+                host.popen([launcher], close_fds=True)
+        else:
+            raise HTTPException(status_code=404, detail="unsupported")
+    except (installs.InstallError, OSError) as exc:
+        raise HTTPException(status_code=409, detail="failed") from exc
     return {"ok": True}
 
 
 @app.get("/api/epic/library/status")
 def epic_library_status():
     state = epic_account.login_status()
-    state["connected"] = epic_account.is_connected()
+    state["connected"] = epic_local.available(scanner._epic_data_dir()) or epic_account.is_connected()
     return state
+
+
+def _epic_owned_games():
+    """L'account collegato a FEYORA, altrimenti la libreria del client installato."""
+    local = scanner.epic_owned_games()
+    if local is not None and not epic_account.is_connected():
+        return local
+    try:
+        return epic_account.get_owned_games()
+    except (ValueError, requests.RequestException):
+        if local is None:
+            raise
+        return local
+
+
+def _store_libraries(settings):
+    """Quali librerie si possono mostrare, con l'account collegato o dal client su questo PC."""
+    return {
+        "steam_library_enabled": bool(settings.pop("steam_web_api_key", "") and settings.get("steam_id"))
+        or steam_local.available(_steam_folder()),
+        "epic_library_enabled": epic_local.available(scanner._epic_data_dir()) or epic_account.is_connected(),
+        "xbox_library_enabled": xbox_library.available(),
+        "nexus_available": bool(scanner.nexus_launcher()),
+    }
+
+
+@app.post("/api/nexus/open")
+def nexus_open():
+    """Apre Nexus, da cui si installano i giochi Xbox e Game Pass su Linux."""
+    launcher = scanner.nexus_launcher()
+    if not launcher:
+        raise HTTPException(status_code=404, detail="Nexus Launcher non trovato.")
+    _tell_overlay("client")
+    host.popen([launcher], close_fds=True)
+    return {"ok": True}
+
+
+@app.get("/api/xbox/library")
+def xbox_games():
+    try:
+        games = xbox_library.owned_games(_store_opts())
+    except xbox_library.XboxError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except requests.RequestException:
+        raise HTTPException(status_code=502, detail="Il catalogo Microsoft non risponde. Riprova tra poco.")
+    installed = {product for game in scanner.scan_nexus_games() for product in game["nexus_products"]}
+    uninstalled = [game for game in games if game["appid"] not in installed]
+    return {"games": uninstalled, "total": len(uninstalled), "owned_total": len(games)}
+
+
+@app.post("/api/xbox/install")
+def xbox_install(payload: Dict[str, Any] = Body(...)):
+    """Apre Nexus sulla scheda del gioco: licenza e scaricamento restano a lui."""
+    command = xbox_library.install_command(payload.get("appid"))
+    if not command:
+        raise HTTPException(status_code=400, detail="Nexus Launcher non trovato o gioco non valido.")
+    _tell_overlay("client")
+    host.popen(command, close_fds=True)
+    return {"ok": True}
 
 
 @app.get("/api/epic/library")
 def epic_library():
     try:
-        games = epic_account.get_owned_games()
+        games = _epic_owned_games()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except requests.RequestException:
         raise HTTPException(status_code=502, detail="Epic non ha restituito la libreria. Riprova tra poco.")
-    installed = {str(game.get("id", "")).removeprefix("epic_") for game in scanner.scan_epic_games()}
-    uninstalled = [game for game in games if str(game.get("appid")) not in installed]
+    installed = {str(game.get("app_name") or str(game.get("id", "")).removeprefix("epic_")).split(":")[-1]
+                 for game in native_stores.get_provider("epic").installed_games()}
+    sizes = installs.epic_sizes(scanner._epic_data_dir())
+    uninstalled = [{**game, "size_bytes": sizes.get(
+        f"{game.get('namespace')}:{game.get('catalog_item_id')}:{game.get('appid')}", {}).get("size", 0)}
+        for game in games if str(game.get("appid")) not in installed]
     return {"games": uninstalled, "total": len(uninstalled), "owned_total": len(games)}
 
 
@@ -2348,18 +3228,23 @@ def epic_library_install(payload: Dict[str, Any] = Body(...)):
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,160}", app_name):
         raise HTTPException(status_code=400, detail="ID gioco Epic non valido.")
     try:
-        games = epic_account.get_owned_games()
+        games = _epic_owned_games()
     except Exception:
         raise HTTPException(status_code=502, detail="Non riesco a verificare la libreria Epic. Riprova.")
     game = next((item for item in games if item.get("appid") == app_name), None)
     if not game:
         raise HTTPException(status_code=403, detail="Il gioco non risulta nella libreria Epic collegata.")
-    if not scanner._detect_epic_exe():
+    epic = native_stores.get_provider("epic")
+    if not epic.client_path():
         raise HTTPException(status_code=400, detail="Epic Games Launcher non risulta installato su questo PC.")
-    # Playnite uses the app/artifact ID and action=install for installation.
-    # The namespace:catalogItemId:appName tuple is for launching an installed game.
     try:
-        _open_uri(f"com.epicgames.launcher://apps/{app_name}?action=install")
+        namespace = str(game.get("namespace") or "")
+        item_id = str(game.get("catalog_item_id") or "")
+        launch_id = f"{namespace}:{item_id}:{app_name}" if namespace and item_id else app_name
+        _tell_overlay("client")
+        _open_uri(epic.install_uri(launch_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Impossibile aprire Epic Games Launcher: {exc}")
     return {"ok": True}
@@ -2397,6 +3282,181 @@ def toggle_favorite(payload: Dict[str, Any] = Body(...)):
     save_data(data)
     return {"status": "ok", "id": game_id, "is_fav": is_fav}
 
+@app.post("/api/game/hide")
+def hide_game(payload: Dict[str, Any] = Body(...)):
+    """Toglie un gioco dalle schede, o lo rimette. Non disinstalla nulla."""
+    game_id = payload.get("id")
+    if not isinstance(game_id, str) or not game_id:
+        raise HTTPException(status_code=400, detail="Missing game id")
+    data = load_data()
+    hidden = [item for item in data.get("hidden_games", []) if item != game_id]
+    if payload.get("hidden"):
+        hidden.append(game_id)
+    data["hidden_games"] = hidden
+    save_data(data)
+    return {"status": "ok", "id": game_id, "is_hidden": bool(payload.get("hidden"))}
+
+
+# ==================== PARAMETRI DI AVVIO (Linux) ====================
+def _options_game(game_id):
+    game = next((item for item in cached_games if item["id"] == game_id), None)
+    if (not game or not sys.platform.startswith("linux")
+            or game.get("category") not in launch_options.STORES):
+        raise HTTPException(status_code=404, detail="unsupported")
+    steam, libraries = scanner.get_steam_libraries()
+    return game, {"steam": steam or "", "epic": scanner._epic_data_dir(),
+                  "nexus": str(scanner._nexus_profile_dir() or "")}, libraries
+
+
+@app.get("/api/game/options")
+def game_options(id: str = Query(..., max_length=300)):
+    game, folders, libraries = _options_game(id)
+    try:
+        return launch_options.state(game, folders, libraries)
+    except launch_options.OptionsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/game/options")
+def set_game_options(payload: Dict[str, Any] = Body(...)):
+    """close: l'utente ha visto che Steam verra' chiuso."""
+    game, folders, libraries = _options_game(payload.get("id"))
+    wanted, proton = payload.get("toggles") or {}, payload.get("proton")
+    if (not isinstance(wanted, dict) or not all(isinstance(on, bool) for on in wanted.values())
+            or not (proton is None or isinstance(proton, str))):
+        raise HTTPException(status_code=400, detail="failed")
+    try:
+        launch_options.apply(game, folders, wanted, proton, bool(payload.get("close")), libraries)
+        logging.info("Parametri di avvio cambiati: %s", game["id"])
+        return launch_options.state(game, folders, libraries)
+    except launch_options.OptionsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+# ==================== VERSIONI DI PROTON (Linux) ====================
+def _steam_for_proton():
+    if not sys.platform.startswith("linux"):
+        raise HTTPException(status_code=404, detail="unsupported")
+    return scanner.get_steam_libraries()
+
+
+@app.get("/api/proton")
+def proton_state():
+    try:
+        return proton_tools.state(*_steam_for_proton())
+    except launch_options.OptionsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/proton/latest")
+def proton_latest(refresh: bool = False):
+    _steam_for_proton()
+    return {"latest": [{key: item[key] for key in ("source", "label", "version", "size")}
+                       for item in proton_tools.latest(refresh)]}
+
+
+@app.post("/api/proton/{action}")
+def proton_action(action: str, payload: Dict[str, Any] = Body(...)):
+    """install {source}, remove {name}, move {name, close}: close e' il consenso a chiudere Steam."""
+    steam, _libraries = _steam_for_proton()
+    name = str(payload.get("source" if action == "install" else "name") or "")
+    try:
+        if action == "install" and name in proton_tools.SOURCES:
+            result = {"name": proton_tools.install(steam, name)}
+        elif action == "remove":
+            proton_tools.remove(steam, name)
+            result = {}
+        elif action == "move":
+            result = proton_tools.move(steam, name, bool(payload.get("close")))
+        else:
+            raise HTTPException(status_code=404, detail="unsupported")
+    except (proton_tools.ProtonError, launch_options.OptionsError) as exc:
+        logging.warning("Proton, %s %s: %s", action, name, exc.__cause__ or exc)
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    logging.info("Proton, %s: %s", action, name)
+    return {"ok": True, **result}
+
+
+# ==================== CATTURE ====================
+def _screenshot_response(name, small):
+    source = screenshots.path(name)
+    if not source:
+        raise HTTPException(status_code=404, detail="Immagine non trovata")
+    if not small:
+        return FileResponse(source, media_type="image/png")
+    category, bounds = _IMAGE_PRESETS["screenshot"]
+    stat = os.stat(source)
+    try:
+        path, _ = cache_manager.get_file_or_load(
+            category, ("screenshot", name, stat.st_mtime_ns, stat.st_size), None,
+            lambda: _resize_image(source, bounds))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Impossibile elaborare questa immagine") from exc
+    return FileResponse(path, media_type="image/webp")
+
+
+@app.get("/api/screenshots")
+def list_screenshots():
+    return {"items": screenshots.listing(), "folder": screenshots.folder()}
+
+
+@app.get("/api/screenshots/image")
+def screenshot_image(name: str = Query(..., max_length=255), small: bool = False):
+    return _screenshot_response(name, small)
+
+
+@app.post("/api/screenshots/trash")
+def trash_screenshot(payload: Dict[str, Any] = Body(...)):
+    if not screenshots.trash(str(payload.get("name") or "")):
+        raise HTTPException(status_code=500, detail="Cattura non spostata nel cestino")
+    return {"ok": True}
+
+
+def _prism_launch(game, wanted):
+    """(gioco, comando, ambiente) dell'istanza scelta, o dell'ultima giocata."""
+    instance = next((item for item in game["instances"] if item["id"] == wanted), None)
+    if wanted and not instance:
+        raise HTTPException(status_code=404, detail="prism_gone")
+    instance = instance or game["instances"][0]
+    environment = None
+    if session.gamescope() or session.legacy():
+        if session.gamescope() and prism_local.open_elsewhere():
+            raise HTTPException(status_code=409, detail="prism_open")
+        # Prism e Minecraft altrimenti cercano prima Wayland, che qui non c'e'.
+        environment = {**os.environ, "XDG_SESSION_TYPE": "x11"}
+    # Il tempo si misura sui processi di questa istanza.
+    return ({**game, "install_path": instance["folder"]}, prism_local.command(instance),
+            environment)
+
+
+def _tell_overlay(event):
+    """Falso se non c'e'. "quiet": un client si apre nascosto e deve restarlo; "launch": parte un gioco, e l'overlay, che vede le finestre e i
+    fotogrammi, tiene dietro i client; "app": parte un programma; "client": se ne apre uno per
+    installare; "player": si vuole il lettore musicale."""
+    if sys.platform.startswith("linux") and hud_controller and hud_controller.has_overlay():
+        try:
+            hud_controller.remote({"type": event})
+            return True
+        except (OSError, RuntimeError, ValueError):
+            logging.warning("L'overlay non ha ricevuto l'avviso %s", event, exc_info=True)
+    return False
+
+
+installs.before_hidden_start = lambda: _tell_overlay("quiet")
+
+
+@app.get("/api/launch/state")
+def get_launch_state():
+    """watched: qualcuno guarda le finestre. Senza, la pagina puo' solo aspettare."""
+    return {**launch_state.read(), "watched": bool(
+        sys.platform.startswith("linux") and hud_controller and hud_controller.has_overlay())}
+
+
+@app.post("/api/launch/started")
+def set_launch_started(sure: bool = False):
+    return {"accepted": launch_state.started(sure)}
+
+
 @app.post("/api/launch")
 def launch_game(payload: Dict[str, Any] = Body(...)):
     game_id = payload.get("id")
@@ -2415,33 +3475,135 @@ def launch_game(payload: Dict[str, Any] = Body(...)):
 
     launch_cmd = game.get("launch_cmd")
     launch_exe = game.get("launch_exe")
+    hud_enabled = (
+        sys.platform.startswith("linux")
+        and bool(_settings_with_defaults(data).get("hud_enabled"))
+    )
+    hud_warning = None
+
+    # For store games, derive launch commands from the provider contract rather
+    # than trusting a URI copied from library metadata.
+    if game.get("category") in ("steam", "epic"):
+        try:
+            launch_cmd = native_stores.get_provider(game["category"]).launch_uri(game)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     
+    if game.get("category") == "prism":
+        game, prism_command, prism_environment = _prism_launch(game, payload.get("instance"))
+
     try:
-        if launch_cmd:
-            os.startfile(launch_cmd)
+        if game.get("category") == "prism":
+            hud_warning = _start_game_process(prism_command, hud_enabled=hud_enabled,
+                                              environment=prism_environment)
+            launch_cmd = " ".join(prism_command)
+        elif game.get("category") == "nexus":
+            if hud_enabled:
+                hud_warning = _start_game_process(
+                    _nexus_game_command(game), hud_enabled=True)
+            else:
+                _start_nexus_game(game)
+            launch_cmd = f"Nexus --launch-game {game['nexus_game_id']}"
+        elif launch_cmd:
+            if game.get("category") == "steam" and sys.platform.startswith("linux"):
+                steam_exe = scanner._detect_steam_exe()
+                if steam_exe:
+                    command = [steam_exe, "-silent", "-applaunch", str(game["appid"])]
+                    logging.info(
+                        "Steam launch: id=%s appid=%s name=%r gamescope=%s "
+                        "vulkan_hud=%s method=direct command=%r",
+                        game_id,
+                        game.get("appid"),
+                        game.get("name"),
+                        (os.environ.get("FEYORA_GAMESCOPE_SESSION") == "1"
+                         or hud_enabled),
+                        hud_enabled,
+                        command,
+                    )
+                    try:
+                        hud_warning = _start_game_process(
+                            command, hud_enabled=hud_enabled, steam_launch=True)
+                        logging.info(
+                            "Steam launch process started: id=%s",
+                            game_id,
+                        )
+                    except Exception:
+                        logging.exception(
+                            "Steam direct launch failed: id=%s appid=%s",
+                            game_id,
+                            game.get("appid"),
+                        )
+                        raise
+                else:
+                    logging.info(
+                        "Steam launch: id=%s appid=%s name=%r gamescope=%s "
+                        "vulkan_hud=%s method=xdg-open uri=%s",
+                        game_id,
+                        game.get("appid"),
+                        game.get("name"),
+                        (os.environ.get("FEYORA_GAMESCOPE_SESSION") == "1"
+                         or hud_enabled),
+                        hud_enabled,
+                        launch_cmd,
+                    )
+                    if hud_enabled:
+                        hud_warning = _start_game_process(
+                            ["xdg-open", launch_cmd], hud_enabled=True,
+                            steam_launch=True, uri_launch=True)
+                    else:
+                        _open_uri(launch_cmd)
+            else:
+                if hud_enabled:
+                    hud_warning = _start_game_process(
+                        ["xdg-open", launch_cmd], hud_enabled=True,
+                        uri_launch=True)
+                else:
+                    _open_uri(launch_cmd)
+        elif game.get("desktop_id"):
+            command, folder = desktop_apps.command(game["desktop_id"])
+            hud_warning = _start_game_process(command, hud_enabled=hud_enabled, cwd=folder)
+            game = {**game, "launch_exe": desktop_apps.tracked_program(command)}
+            launch_cmd = game["name"]
         elif launch_exe and os.path.exists(launch_exe):
             if game.get("source") == "Custom":
-                _start_file(launch_exe)
+                if sys.platform.startswith("linux"):
+                    hud_warning = _start_game_process(
+                        [launch_exe], hud_enabled=hud_enabled,
+                        cwd=os.path.dirname(launch_exe) or None)
+                else:
+                    _start_file(launch_exe)
             else:
-                subprocess.Popen([launch_exe], cwd=os.path.dirname(launch_exe) or None, shell=False)
+                hud_warning = _start_game_process(
+                    [launch_exe], hud_enabled=hud_enabled,
+                    cwd=os.path.dirname(launch_exe) or None)
         else:
             raise Exception("No valid executable or launch URI found")
 
         cache_manager.set_game_mode(True)
+        launch_state.begin(game)
+        _tell_overlay("app" if game.get("category") == "apps" or game.get("desktop_id")
+                      else "launch")
 
         # Record play statistics only after the launcher accepted the request.
-        now_ts = int(time.time())
+        now_ts = time.time()
         data.setdefault("last_played", {})[game_id] = now_ts
-        cur_h = data.setdefault("playtime", {}).get(game_id, 0)
-        data["playtime"][game_id] = round(cur_h + 1, 1) if cur_h > 0 else 1.0
         save_data(data)
+        if game.get("category") != "apps":
+            playtime_tracker.track(
+                game, lambda seconds: _add_playtime(game_id, seconds),
+                cover=((data.get("custom_covers") or {}).get(game_id) or game.get("poster_url")
+                       or (data.get("sgdb_cache", {}).get(game_id) or {}).get("cover")))
             
-        return {
+        result = {
             "status": "launched",
             "name": game.get("name"),
             "source": game.get("source"),
-            "cmd": launch_cmd or launch_exe
+            "cmd": launch_cmd or launch_exe,
+            "last_played": now_ts
         }
+        if hud_warning:
+            result["hud_warning"] = hud_warning
+        return result
     except Exception as e:
         print("Launch failed:", e)
         raise HTTPException(status_code=500, detail=f"Failed to launch game: {str(e)}")
@@ -2449,7 +3611,7 @@ def launch_game(payload: Dict[str, Any] = Body(...)):
 # ==================== COVER CUSTOMIZATION APIS ====================
 
 @app.get("/api/game/covers")
-def get_game_cover_options(id: str = Query(...)):
+def get_game_cover_options(id: str = Query(...), q: str = Query("", max_length=120)):
     data = load_data()
     custom_covers = data.get("custom_covers", {})
     
@@ -2467,60 +3629,15 @@ def get_game_cover_options(id: str = Query(...)):
     game_name = target_game["name"]
     appid = target_game.get("appid")
     
-    # 1. Build list of potential alternative online covers
-    suggestions = []
-    background_suggestions = []
-    
-    if appid:
-        # Steam official assets
-        suggestions.append({
-            "title": "Steam Verticale Ufficiale (600x900)",
-            "url": f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg"
-        })
-        suggestions.append({
-            "title": "Steam Header Orizzontale",
-            "url": f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/header.jpg"
-        })
-        background_suggestions.append({
-            "title": "Steam Hero (sfondo widescreen)",
-            "url": f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_hero.jpg"
-        })
-        suggestions.append({
-            "title": "Steam Hero Banner",
-            "url": f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_hero.jpg"
-        })
+    settings = _settings_with_defaults(data)
+    wide = settings.get("tile_layout") == "landscape"
+    if q.strip():       # titolo scritto dall'utente
+        suggestions, background_suggestions = artwork.search(
+            q.strip(), settings.get("sgdb_key"), wide, _image_size)
     else:
-        # For Epic Games or other titles, search Steam Store API for potential 600x900 poster
-        if game_name in scanner.KNOWN_EPIC_ART and "poster_url" in scanner.KNOWN_EPIC_ART[game_name]:
-            suggestions.append({
-                "title": f"Poster Ufficiale {game_name}",
-                "url": scanner.KNOWN_EPIC_ART[game_name]["poster_url"]
-            })
-        try:
-            clean_q = urllib.parse.quote(game_name)
-            res = requests.get(f"https://store.steampowered.com/api/storesearch/?term={clean_q}&l=italian&cc=IT", timeout=2.5)
-            if res.ok:
-                items = res.json().get("items", [])
-                for it in items[:3]:
-                    aid = it.get("id")
-                    suggestions.append({
-                        "title": f"Steam Art: {it.get('name')}",
-                        "url": f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{aid}/library_600x900.jpg"
-                    })
-        except Exception:
-            pass
-            
-    sg_key = (data.get("settings") or {}).get("sgdb_key")
-    if sg_key:
-        try:
-            gid = (data.get("sgdb_cache", {}).get(id) or {}).get("gid") or sgdb.find_game_id(sg_key, game_name, appid)
-            if gid:
-                grid = [{"title": "SteamGridDB · copertina", "url": p["url"]} for p in sgdb.covers(sg_key, gid, 12)]
-                suggestions = grid + suggestions
-                backgrounds = [{"title": "SteamGridDB · sfondo", "url": p["url"]} for p in sgdb.backgrounds(sg_key, gid, 12)]
-                background_suggestions = backgrounds + background_suggestions
-        except Exception as e:
-            print("SteamGridDB suggestions failed:", e)
+        suggestions, background_suggestions = artwork.suggestions(
+            {**target_game, "name": re.sub(r" \(\d+\)$", "", game_name)}, settings.get("sgdb_key"),
+            (data.get("sgdb_cache", {}).get(id) or {}).get("gid"), wide, _image_size)
 
     current_cover = custom_covers.get(id) or target_game.get("poster_url")
     current_background = data.get("custom_backgrounds", {}).get(id) or target_game.get("banner_url")
@@ -2548,6 +3665,18 @@ def get_game_cover_options(id: str = Query(...)):
         "suggestions": suggestions,
         "background_suggestions": background_suggestions
     }
+
+@app.post("/api/game/covers/google")
+def open_google_images(payload: Dict[str, Any] = Body(...)):
+    """Google Immagini nel browser, dove non si puo' aprire dentro FEYORA (Windows)."""
+    query, kind = str(payload.get("query") or "").strip()[:120], payload.get("kind")
+    if not query or kind not in image_search.KINDS:
+        raise HTTPException(status_code=400, detail="Ricerca non valida")
+    try:
+        _open_uri(image_search.search_url(query, kind, str(payload.get("lang") or "it")[:2]))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Browser non disponibile") from exc
+    return {"ok": True}
 
 @app.post("/api/game/cover")
 def set_game_cover(payload: Dict[str, Any] = Body(...)):
@@ -2777,8 +3906,59 @@ async def _media_session():
     # by WebView2 and must not appear as a track in the bottom player.
     return None
 
+_linux_players = None
+
+
+def _linux_media():
+    """Il lettore musicale aperto (MPRIS); browser e musica di FEYORA restano fuori."""
+    global _linux_players
+    import gamescope_media
+    if _linux_players is None:
+        _linux_players = gamescope_media.MediaPlayers({}, lambda: None)
+    # Vale la scelta fatta nell'overlay.
+    chosen = gamescope_media.read_json(os.path.join(paths.DATA_DIR, "overlay_preferences.json"))
+    _linux_players.preferences = chosen
+    player = _linux_players.current(
+        [item for item in _linux_players.open_players() if item["dedicated"]])
+    return _linux_players, player
+
+
+def _linux_media_state():
+    try:
+        _players, player = _linux_media()
+    except Exception as exc:
+        return {"available": False, "reason": type(exc).__name__}
+    if player is None or not player["title"]:
+        _thumb_cache.update(key=None, path=None, mime="image/jpeg")
+        return {"available": True, "active": False}
+    key = f"{player['artist']}|{player['title']}|{player['art']}"
+    if _thumb_cache["key"] != key:
+        _thumb_cache.update(key=key, path=_linux_cover(player["art"], key), mime="image/webp")
+    return {"available": True, "active": True, "app": player["name"], "title": player["title"],
+            "artist": player["artist"], "album": "", "playing": player["playing"],
+            "position": player["position"], "duration": player["length"],
+            "has_thumb": bool(_thumb_cache["path"]), "key": key}
+
+
+def _linux_cover(source, key):
+    if not source:
+        return None
+    import gamescope_media
+    cached = cache_manager.get_file("Widgets", f"media-thumb:{key}")
+    if cached:
+        return cached[0]
+    try:
+        image, extension = _resize_image(gamescope_media._read(source), (300, 300))
+        return cache_manager.put_file("Widgets", f"media-thumb:{key}", image, extension)
+    except Exception as exc:
+        logging.info("Copertina del brano non leggibile: %s", exc)
+        return None
+
+
 @app.get("/api/media")
 async def get_media():
+    if sys.platform.startswith("linux"):
+        return await asyncio.to_thread(_linux_media_state)
     try:
         sess = await _media_session()
     except Exception as e:
@@ -2861,6 +4041,16 @@ def release_media_thumbnail():
 @app.post("/api/media/control")
 async def media_control(payload: Dict[str, Any] = Body(...)):
     cmd = payload.get("cmd")
+    if sys.platform.startswith("linux"):
+        method = {"toggle": "PlayPause", "next": "Next", "prev": "Previous"}.get(cmd)
+        try:
+            players, player = await asyncio.to_thread(_linux_media)
+            if not method or player is None:
+                return {"ok": False}
+            await asyncio.to_thread(players.control, method, player)
+            return {"ok": True}
+        except Exception:
+            return {"ok": False}
     try:
         sess = await _media_session()
         if sess is None:
@@ -2882,6 +4072,7 @@ OPEN_HOSTS = {
     "store.epicgames.com", "epicgames.com", "www.epicgames.com",
     "xbox.com", "www.xbox.com",
     "microsoft.com", "www.microsoft.com", "apps.microsoft.com",
+    "discord.com",
 }
 
 @app.post("/api/launcher/install")
@@ -2900,6 +4091,52 @@ def install_launcher(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=502, detail=f"Impossibile aprire il download: {e}")
     return {"ok": True, "launcher": key, "url": url}
 
+@app.get("/api/discord")
+def discord_status():
+    """Che cosa mostra la finestra Discord.
+
+    "inside": Discord si apre dentro FEYORA; "place": dov'e' adesso; "social": c'e' l'elenco
+    amici, che richiede il Discord Social SDK.
+    """
+    found = discord_presence.client()
+    inside = _discord_inside()
+    place = None if discord_presence.WINDOWS else discord_presence.place()
+    user = discord_activity.user
+    game = playtime_tracker.playing()
+    return {"client": found[0] if found else None,
+            "running": bool(user or place) or discord_presence.WINDOWS and discord_presence.running(),
+            "inside": inside, "place": place,
+            "user": user, "error": discord_activity.error, "game": game,
+            "elapsed": int(time.time() - game["started"]) if game else 0,
+            "social": discord_social.available()}
+
+def _show_discord(request):
+    """Con "friend" si apre il profilo di quell'amico."""
+    friend = str(request.get("friend") or "")
+    address = f"discord://-/users/{friend}" if re.fullmatch(r"[0-9]{5,20}", friend) else ""
+    if not _discord_inside():
+        return discord_presence.open_client(bool(request.get("minimized")), address)
+    if not address:
+        hud_controller.open_discord()   # sa anche se si trova sul desktop
+        return bool(discord_presence.client())
+    if discord_presence.place() == "desktop":
+        return discord_presence.open_client(address=address)
+    opened = discord_presence.open_here(address)
+    if opened:
+        hud_controller.show_discord()   # se l'overlay lo teneva nascosto, lo riporta davanti
+    return opened
+
+@app.post("/api/discord/open")
+def discord_open(payload: Optional[Dict[str, Any]] = Body(None)):
+    try:
+        if discord_presence.WINDOWS:
+            _open_uri("discord://")
+            return {"ok": True}
+        return {"ok": _show_discord(payload or {})}
+    except (OSError, subprocess.SubprocessError):
+        logging.exception("Discord non aperto")
+        return {"ok": False}
+
 @app.get("/api/discord/social/status")
 def discord_social_status():
     return discord_social.status()
@@ -2914,13 +4151,13 @@ def discord_social_friends():
 
 @app.post("/api/discord/social/disconnect")
 def discord_social_disconnect():
-    discord_social.stop()
+    discord_social.sign_out()
     return {"ok": True}
 
 @app.post("/api/open")
 def open_external(payload: Dict[str, Any] = Body(...)):
-    """Apre Spotify, Discord, il browser o la pagina di uno store (solo target/host in whitelist)."""
-    uris = {"spotify": "spotify:", "discord": "discord://", "browser": "https://www.google.com"}
+    """Apre Spotify, il browser o la pagina di uno store (solo target/host in whitelist)."""
+    uris = {"spotify": "spotify:", "browser": "https://www.google.com"}
     url = payload.get("url")
     if url:
         p = urllib.parse.urlparse(str(url))
@@ -2934,7 +4171,9 @@ def open_external(payload: Dict[str, Any] = Body(...)):
     if not uri:
         return {"ok": False}
     try:
-        _open_uri(uri)
+        if payload.get("target") == "spotify" and _tell_overlay("player"):
+            return {"ok": True}     # si apre dentro FEYORA, dove il controller arriva
+        _open_uri(uri, foreground=payload.get("target") != "spotify")
         return {"ok": True}
     except Exception:
         return {"ok": False}
@@ -2960,6 +4199,33 @@ def sgdb_set_key(payload: Dict[str, Any] = Body(...)):
     save_data(data)
     return {"ok": True, "enabled": True}
 
+@app.get("/api/games/art")
+def games_art():
+    """Immagini dai cataloghi pubblici di Steam e Microsoft; in cache per un mese."""
+    games = [game for game in cached_games if game.get("category") in ("nexus", "xbox", "steam", "prism")]
+    try:
+        _apply_steam_art(games, download=True)
+    except (requests.RequestException, ValueError) as exc:
+        logging.info("Copertine Steam non scaricate: %s", exc)
+    missing = _apply_nexus_art(games)
+    if missing:
+        try:
+            found = store.ms_artwork(missing, _store_opts())
+        except Exception as exc:   # senza rete si riprova al prossimo avvio
+            logging.info("Copertine Nexus non scaricate: %s", exc)
+        else:
+            for product in missing:
+                cache_manager.put("Metadata", f"nexus-art:{product}",
+                                  found.get(product) or {"cover": None, "background": None},
+                                  ttl=30 * 86400)
+            _apply_nexus_art(games)
+    return {"games": {game["id"]: {"cover": game["poster_url"], "background": game["banner_url"]}
+                      for game in games}}
+
+
+ART_CHOICE = 2      # cambia quando cambia il modo di scegliere: le scelte vecchie si rifanno
+
+
 @app.get("/api/sgdb/art")
 def sgdb_art(id: str = Query(...), force: bool = False):
     """Cover e sfondo di un gioco da SteamGridDB, con cache su disco."""
@@ -2971,7 +4237,8 @@ def sgdb_art(id: str = Query(...), force: bool = False):
     # Riusa solo una cache completa. Una risposta parziale (o vuota) deve
     # poter essere ritentata, altrimenti un errore temporaneo di SGDB resta
     # invisibile fino alla scadenza della cache.
-    cache_complete = bool(hit and hit.get("cover") and hit.get("background"))
+    cache_complete = bool(hit and hit.get("cover") and hit.get("background")
+                          and hit.get("choice") == ART_CHOICE)
     if cache_complete:
         return {"enabled": True, **hit}
     game = next((g for g in cached_games + data.get("custom_games", []) if g["id"] == id), None)
@@ -2980,20 +4247,80 @@ def sgdb_art(id: str = Query(...), force: bool = False):
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
     try:
-        art = sgdb.art_for(key, game["name"], game.get("appid"))
+        art = sgdb.art_for(key, re.sub(r" \(\d+\)$", "", game["name"]), game.get("appid"))
     except sgdb.SgdbError as e:
         return {"enabled": True, "error": str(e)}
     except Exception:
         return {"enabled": True, "error": "offline"}   # niente cache: si riprova al prossimo avvio
-    art["ts"] = int(time.time())
+    # Un'immagine piu' piccola di quella ufficiale si vedrebbe sgranata: resta l'ufficiale.
+    found = art.pop("found", None) or {}
+    for name, official in (("cover", "poster_url"), ("background", "banner_url")):
+        if found.get(name):
+            art[name] = artwork.choose(name, game.get(official), _image_size, found[name])
+    art.update(ts=int(time.time()), choice=ART_CHOICE)
     if art.get("cover") and art.get("background"):
         cache_manager.put("Metadata", f"sgdb-art:{id}", art, ttl=7 * 86400)
     return {"enabled": True, **art}
 
 # ==================== APP / GIOCHI PERSONALIZZATI ====================
 
+def _custom_id(text):
+    return "custom_" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+
+@app.get("/api/apps")
+def installed_apps():
+    """Le applicazioni del menu del desktop, da aggiungere a FEYORA. Solo Linux."""
+    if not sys.platform.startswith("linux"):
+        return {"supported": False, "apps": []}
+    data = load_data()
+    added = {game.get("id") for game in data.get("custom_games", [])}
+    desktop_apps.refresh()
+    apps = desktop_apps.applications(str(_settings_with_defaults(data).get("lang") or "it"))
+    for item in apps:
+        item["game_id"] = _custom_id("desktop:" + item["id"])
+        item["added"] = item["game_id"] in added
+    return {"supported": True, "apps": apps}
+
+
+@app.get("/api/apps/icon")
+def installed_app_icon(id: str = Query(..., max_length=300)):
+    path = desktop_apps.icon(id) if sys.platform.startswith("linux") else None
+    if not path:
+        raise HTTPException(status_code=404, detail="Icona non trovata")
+    kind = "image/svg+xml" if path.lower().endswith(".svg") else "image/png"
+    return FileResponse(path, media_type=kind, headers={
+        "Cache-Control": "private, max-age=3600",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:"})
+
+
+def _add_desktop_app(identifier):
+    data = load_data()
+    language = str(_settings_with_defaults(data).get("lang") or "it")
+    item = next((item for item in desktop_apps.applications(language) if item["id"] == identifier), None)
+    if not item:
+        raise HTTPException(status_code=404, detail="Applicazione non trovata")
+    gid = _custom_id("desktop:" + identifier)
+    customs = data.setdefault("custom_games", [])
+    if any(game.get("id") == gid for game in customs):
+        return {"status": "exists", "id": gid, "name": item["name"]}
+    art_style, palette = scanner.get_procedural_meta(item["name"])
+    customs.append({
+        "id": gid, "name": item["name"], "source": "Custom", "desktop_id": identifier,
+        "icon_url": "/api/apps/icon?id=" + urllib.parse.quote(identifier, safe=""),
+        "launch_exe": "", "install_path": "", "size_bytes": 0,
+        "art_style": art_style, "palette": palette,
+        "poster_url": None, "banner_url": None, "appid": None,
+        "added_at": int(time.time()),
+    })
+    save_data(data)
+    return {"status": "ok", "id": gid, "name": item["name"]}
+
+
 @app.post("/api/custom/add")
 def custom_add(payload: Dict[str, Any] = Body(...)):
+    if payload.get("desktop_id"):
+        return _add_desktop_app(str(payload["desktop_id"]))
     path = (payload.get("path") or "").strip()
     if not path:
         if file_dialog_hook is None:
@@ -3007,7 +4334,7 @@ def custom_add(payload: Dict[str, Any] = Body(...)):
     if not os.path.isfile(path):
         raise HTTPException(status_code=400, detail="File non trovato")
     name = (payload.get("name") or "").strip() or _pretty_name(path)
-    gid = "custom_" + hashlib.sha1(os.path.normcase(path).encode("utf-8")).hexdigest()[:10]
+    gid = _custom_id(os.path.normcase(path))
     data = load_data()
     customs = data.setdefault("custom_games", [])
     if any(g.get("id") == gid for g in customs):
@@ -3031,7 +4358,8 @@ def custom_remove(payload: Dict[str, Any] = Body(...)):
     data["custom_games"] = [g for g in data.get("custom_games", []) if g.get("id") != gid]
     if len(data["custom_games"]) == before:
         raise HTTPException(status_code=404, detail="Custom game not found")
-    data["favorites"] = [f for f in data.get("favorites", []) if f != gid]
+    for k in ("favorites", "hidden_games"):
+        data[k] = [f for f in data.get(k, []) if f != gid]
     for k in ("custom_covers", "cover_positions", "custom_backgrounds", "playtime", "last_played", "sgdb_cache"):
         data.get(k, {}).pop(gid, None)
     save_data(data)
@@ -3058,7 +4386,6 @@ def store_search(q: str = Query("")):
 @app.get("/api/store/diagnose")
 def store_diagnose():
     store.clear_cache()
-    n += cache_manager.clear("Store")
     return store.diagnose(_store_opts())
 
 @app.post("/api/itad/key")
@@ -3090,8 +4417,9 @@ try:
 except ImportError:  # non Windows
     _winreg = None
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-APP_VERSION = "3.0.4"
-FEYORA_RELEASES_API = "https://api.github.com/repos/reddino97/FEYORA-Launcher/releases/latest"
+APP_VERSION = "3.0.49"
+APP_BUILD_DATE = "15122026"
+FEYORA_RELEASES_API = "https://api.github.com/repos/reddino97/FEYORA-Launcher/releases/tags/lastest"
 FEYORA_RELEASE_DOWNLOAD_PREFIX = "https://github.com/reddino97/FEYORA-Launcher/releases/download/"
 FEYORA_MAX_INSTALLER_SIZE = 300 * 1024 * 1024
 
@@ -3108,7 +4436,56 @@ def _autostart_cmd():
 def system_info():
     return {"version": APP_VERSION, "frozen": paths.FROZEN, "data_dir": paths.DATA_DIR, "log_file": paths.LOG_FILE,
             "platform": sys.platform, "python": sys.version.split()[0], "games": len(cached_games),
-            "autostart_supported": bool(_winreg and sys.platform == "win32")}
+            "autostart_supported": bool(_winreg and sys.platform == "win32"),
+            "legacy": session.legacy(),
+            "gamemode": "active" if game_mode.active()
+                        else "available" if game_mode.available() else ""}
+
+
+@app.post("/api/gamemode/enter")
+def enter_game_mode():
+    """Apre la modalita' gioco e chiude questa copia di FEYORA, che sta sul desktop.
+
+    In FEYORA Legacy prepara soltanto la sessione, che si sceglie nella schermata di accesso.
+    """
+    try:
+        game_mode.enter(host.pid())
+    except game_mode.GameModeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if session.legacy():
+        return {"status": "session_ready"}
+    return quit_app()
+
+
+@app.post("/api/gamemode/leave")
+def leave_game_mode():
+    if not game_mode.active():
+        raise HTTPException(status_code=409, detail="gamemode_failed")
+
+    def _leave():
+        try:
+            game_mode.close_steam()
+        except game_mode.GameModeError:
+            logging.warning("Steam non si e' chiuso prima della modalita' gioco")
+        quit_app()
+    threading.Thread(target=_leave, daemon=True).start()
+    return {"status": "leaving"}
+
+
+@app.get("/api/system/network")
+def system_network():
+    # WebView2 often omits navigator.connection.type; use active interfaces as fallback.
+    interfaces = psutil.net_if_addrs()
+    statuses = psutil.net_if_stats()
+    active = [name for name, addrs in interfaces.items()
+              if statuses.get(name) and statuses[name].isup
+              and any(addr.family in (socket.AF_INET, socket.AF_INET6)
+                      and not addr.address.startswith("127.") and addr.address != "::1"
+                      for addr in addrs)]
+    names = " ".join(active).casefold()
+    kind = "wifi" if re.search(r"wi[ -]?fi|wlan|wireless|802\.11", names) else (
+        "ethernet" if active else "unknown")
+    return {"online": bool(active), "type": kind}
 
 
 def _latest_feyora_release():
@@ -3120,31 +4497,48 @@ def _latest_feyora_release():
     )
     with urllib.request.urlopen(request, timeout=8) as response:
         release = json.loads(response.read(2 * 1024 * 1024).decode("utf-8"))
-    if release.get("draft") or release.get("prerelease"):
+    if release.get("draft"):
         return None
     tag = str(release.get("tag_name", ""))
-    match = re.fullmatch(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag)
-    if not match:
+    if tag != "lastest":
         return None
-    version = ".".join(match.groups())
-    current = tuple(int(part) for part in APP_VERSION.split("."))
-    candidate = tuple(int(part) for part in match.groups())
-    if candidate <= current:
+
+    current_name = None
+    current_date = None
+    try:
+        current_date = time.strptime(APP_BUILD_DATE, "%d%m%Y")
+    except ValueError:
         return None
-    expected_name = f"FEYORA-Setup-{version}.exe"
-    asset = next((item for item in release.get("assets", []) if item.get("name") == expected_name), None)
-    if not asset:
+
+    for candidate in release.get("assets", []):
+        candidate_name = str(candidate.get("name", ""))
+        candidate_match = re.fullmatch(
+            r"FEYORA\.Launcher\.v(?P<date>\d{8})\.-ALPHA\.exe", candidate_name)
+        if not candidate_match:
+            continue
+        try:
+            candidate_date = time.strptime(candidate_match.group("date"), "%d%m%Y")
+        except ValueError:
+            continue
+        if candidate_date > current_date and (current_name is None or candidate_date > newest_date):
+            current_name, newest_date, date_match = candidate_name, candidate_date, candidate_match
+            asset = candidate
+    if current_name is None:
         return None
+
+    expected_name = current_name
+    version = f"v{date_match.group('date')}.-ALPHA"
     digest = str(asset.get("digest", ""))
     if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
         return None
     download_url = str(asset.get("browser_download_url", ""))
-    if not download_url.startswith(FEYORA_RELEASE_DOWNLOAD_PREFIX):
+    expected_url = f"{FEYORA_RELEASE_DOWNLOAD_PREFIX}lastest/{urllib.parse.quote(expected_name)}"
+    if download_url != expected_url:
         return None
     size = int(asset.get("size") or 0)
     if size <= 0 or size > FEYORA_MAX_INSTALLER_SIZE:
         return None
-    return {"version": version, "tag": tag, "name": expected_name,
+    return {"version": version, "build_date": date_match.group("date"), "tag": tag, "name": expected_name,
             "digest": digest.split(":", 1)[1].lower(), "size": size,
             "url": download_url, "notes": str(release.get("body") or "")[:1200]}
 
@@ -3371,12 +4765,19 @@ def install_gamebar_widget():
 
 @app.get("/api/system/gamebar-status")
 def gamebar_install_status():
-    """Reports whether this user's FEYORA Game Bar widget is installed."""
+    """Reports installed/bundled Game Bar widget versions for auto-updates."""
     if sys.platform != "win32":
         return {"widget_installed": False, "supported": False}
+    widget_dir = (os.path.join(os.path.dirname(sys.executable), "components", "GameBarWidget")
+                  if paths.FROZEN else os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                    "dist", "FEYORA", "components", "GameBarWidget"))
+    package = next(iter(glob.glob(os.path.join(widget_dir, "Feyora.GameBarWidget_*_x64.msix"))), None)
+    bundled = re.search(r"Feyora\.GameBarWidget_(\d+(?:\.\d+){3})_x64\.msix$", package or "")
     command = (
-        "$widget = @(Get-AppxPackage -Name 'Feyora.GameBarWidget' -ErrorAction SilentlyContinue).Count -gt 0; "
-        "[ordered]@{widget_installed=$widget} | ConvertTo-Json -Compress"
+        "$widget = Get-AppxPackage -Name 'Feyora.GameBarWidget' -ErrorAction SilentlyContinue | "
+        "Sort-Object Version -Descending | Select-Object -First 1; "
+        "[ordered]@{widget_installed=($null -ne $widget); installed_version=$(if($widget){[string]$widget.Version}else{''})} "
+        "| ConvertTo-Json -Compress"
     )
     try:
         result = subprocess.run(
@@ -3387,7 +4788,13 @@ def gamebar_install_status():
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or "Stato AppX non disponibile")
         status = json.loads(result.stdout.strip())
-        return {"widget_installed": bool(status.get("widget_installed")), "supported": True}
+        installed = str(status.get("installed_version") or "")
+        bundled_version = bundled.group(1) if bundled else ""
+        return {"widget_installed": bool(status.get("widget_installed")), "supported": True,
+                "installed_version": installed, "bundled_version": bundled_version,
+                "update_available": bool(installed and bundled_version and
+                                          tuple(map(int, installed.split("."))) <
+                                          tuple(map(int, bundled_version.split("."))))}
     except Exception as exc:
         logging.info("Controllo stato pacchetti Game Bar non disponibile: %s", exc)
         return {"widget_installed": False, "supported": True, "status_available": False}
@@ -3415,21 +4822,21 @@ def reset_settings():
     data = load_data()
     old = data.get("settings") or {}
     fresh = json.loads(json.dumps(DEFAULT_DATA["settings"]))
-    if old.get("hud_enabled") and hud_controller:
+    if old.get("hud_enabled") and hud_controller and not game_mode.active():
         try:
             hud_controller.set_enabled(False)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-    for k in ("sgdb_key", "itad_key", "steam_web_api_key", "steam_id", "nick"):      # chiavi e nome profilo si conservano
+    for k in ("sgdb_key", "itad_key", "steam_web_api_key", "steam_id", "nick", "onboarding_version"):      # chiavi, nome profilo e onboarding si conservano
         if old.get(k):
             fresh[k] = old[k]
     data["settings"] = fresh
     save_data(data)
+    discord_activity.configure(fresh["discord_presence"])
     out = _settings_with_defaults(data)
     out["sgdb_enabled"] = bool(out.pop("sgdb_key", ""))
     out["itad_enabled"] = bool(out.pop("itad_key", ""))
-    out["steam_library_enabled"] = bool(out.pop("steam_web_api_key", "") and out.get("steam_id"))
-    out["epic_library_enabled"] = epic_account.is_connected()
+    out.update(_store_libraries(out))
     return {"ok": True, "settings": out}
 
 @app.post("/api/quit")
@@ -3440,6 +4847,11 @@ def quit_app():
                 hud_controller.set_enabled(False)
             except Exception:
                 logging.exception("Impossibile arrestare FEYORA HUD prima della chiusura")
+        if game_mode.active():      # un gioco bloccato non deve impedire il ritorno al desktop
+            try:
+                game_mode.request("desktop")
+            except game_mode.GameModeError:
+                logging.warning("Sessione della modalita' gioco non raggiungibile")
         time.sleep(0.1)
         os._exit(0)
     import threading

@@ -3,6 +3,10 @@ setlocal
 cd /d "%~dp0"
 title FEYORA - build
 
+echo === Incremento versione FEYORA ===
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bump_version.ps1
+if errorlevel 1 goto :fail
+
 set "PYTHON_CMD="
 
 :: Prima usa l'ambiente virtuale del progetto: non richiede Python nel PATH.

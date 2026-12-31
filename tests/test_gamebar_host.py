@@ -28,6 +28,7 @@ class WidgetServiceTests(unittest.TestCase):
         self.monitor = Mock()
         self.monitor.snapshot.return_value = dict(fps=60, cpu_percent=20)
         self.osd = Mock()
+        self.osd.position_name = 'top_left'
         self.service = GameBarService(bridge=self.bridge, desktop=self.desktop,
             magpie=self.magpie, monitor=self.monitor, osd=self.osd)
         self.addCleanup(self.service.close)

@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=FEYORA
+Comment=Launcher per i tuoi giochi, utilizzabile dal controller
+Comment[en]=A launcher for your games, made for controllers
+Exec=feyora
+Icon=org.feyora.Launcher
+Terminal=false
+Categories=Game;
+Keywords=steam;epic;emulatori;controller;gamescope;
+Actions=gamemode;
+StartupWMClass=gamescope
+
+[Desktop Action gamemode]
+Name=Modalità gioco
+Name[en]=Game mode
+Exec=feyora --gamemode

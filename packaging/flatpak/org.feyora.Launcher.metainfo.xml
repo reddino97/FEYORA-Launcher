@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.feyora.Launcher</id>
+  <name>FEYORA</name>
+  <summary>Launcher per i tuoi giochi, utilizzabile dal controller</summary>
+  <summary xml:lang="en">A launcher for your games, made for controllers</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <developer id="org.feyora"><name>FEYORA</name></developer>
+  <description>
+    <p>FEYORA raccoglie i giochi di Steam, Epic Games ed emulatori in un'unica schermata, da usare con controller, tastiera o mouse.</p>
+    <p xml:lang="en">FEYORA brings together games from Steam, Epic Games and emulators in one screen, for controller, keyboard or mouse.</p>
+  </description>
+  <launchable type="desktop-id">org.feyora.Launcher.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="@VERSION@" date="@DATE@"/></releases>
+</component>

@@ -265,6 +265,7 @@ def epic_free(o):
 
 # ---------------------------------------------------------------- Microsoft / Xbox
 _MS_CATALOG = "https://displaycatalog.mp.microsoft.com/v7.0"
+_MS_RECENT = "163cdff5-442e-4957-97f5-1050a3546511"
 _MS_SITE = "https://www.microsoft.com/msstoreapiprod/api/autosuggest"
 
 
@@ -272,6 +273,81 @@ def _ms_url(u):
     if not u:
         return None
     return "https:" + u if u.startswith("//") else u
+
+
+def _ms_images(product):
+    """(sfondo orizzontale, copertina verticale) di un prodotto del catalogo."""
+    images = (product.get("LocalizedProperties") or [{}])[0].get("Images") or []
+
+    def find(*purposes):
+        for purpose in purposes:
+            for image in images:
+                if image.get("ImagePurpose") == purpose and image.get("Uri"):
+                    return _ms_url(image["Uri"])
+        return None
+
+    return (find("SuperHeroArt", "TitledHeroArt", "Hero", "BrandedKeyArt", "Screenshot"),
+            find("Poster", "BoxArt", "Tile", "Logo"))
+
+
+def _ms_catalog(ids, o):
+    """Schede del Microsoft Store, 20 alla volta e quattro richieste insieme."""
+    def ask(some):
+        return _get(f"{_MS_CATALOG}/products", params={
+            "bigIds": ",".join(some), "market": o["country"],
+            "languages": f"{o['locale']},en-US,neutral", "MS-CV": "DGU1mcuYo0WMMp+F.1"}).get("Products") or []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for products in pool.map(ask, [ids[start:start + 20] for start in range(0, len(ids), 20)]):
+            yield from products
+
+
+def ms_artwork(ids, o):
+    """Copertina e sfondo ufficiali dei giochi del Microsoft Store: {id: {cover, background}}."""
+    found = {}
+    for product in _ms_catalog(ids, o):
+        background, cover = _ms_images(product)
+        found[product.get("ProductId")] = {"cover": cover, "background": background}
+    return found
+
+
+def _ms_editions(product):
+    """Le versioni complete di un prodotto, senza prove e prenotazioni."""
+    for entry in product.get("DisplaySkuAvailabilities") or []:
+        sku = entry.get("Sku") or {}
+        properties = sku.get("Properties") or {}
+        if (str(sku.get("SkuType")).lower() not in ("trial", "demo")
+                and not any(properties.get(key) for key in ("IsTrial", "IsDemo", "IsPreOrder"))):
+            yield properties
+
+
+def _ms_runs_on_pc(product):
+    """Vero se c'e' un pacchetto da installare su PC, non solo su console."""
+    return any(str(package.get("PackageFormat")).upper() == "MSIXVC"
+               and any(item.get("PlatformName") == "Windows.Desktop"
+                       for item in package.get("PlatformDependencies") or [])
+               for edition in _ms_editions(product) for package in edition.get("Packages") or [])
+
+
+def ms_games(ids, o):
+    """{id: {name, cover, background}} dei soli prodotti che sono giochi per PC."""
+    found, linked = {}, {}
+    for product in _ms_catalog(ids, o):
+        title = (product.get("LocalizedProperties") or [{}])[0].get("ProductTitle")
+        if product.get("ProductType") != "Game" or not title:
+            continue
+        background, cover = _ms_images(product)
+        game = {"name": title, "cover": cover, "background": background}
+        if _ms_runs_on_pc(product):
+            found[product.get("ProductId")] = game
+        else:    # alcune edizioni sono solo un contenitore: il pacchetto e' in un altro prodotto
+            parts = {item.get("BigId") for edition in _ms_editions(product)
+                     for item in edition.get("BundledSkus") or [] if item.get("BigId")}
+            if parts:
+                linked[product.get("ProductId")] = game, parts
+    wanted = sorted(set().union(*(parts for _game, parts in linked.values())))
+    playable = {product.get("ProductId") for product in _ms_catalog(wanted, o) if _ms_runs_on_pc(product)}
+    found.update({key: game for key, (game, parts) in linked.items() if parts & playable})
+    return found
 
 
 def ms_products(ids, o):
@@ -284,16 +360,7 @@ def ms_products(ids, o):
     for p in (j.get("Products") or []):
         lp = (p.get("LocalizedProperties") or [{}])[0]
         title = lp.get("ProductTitle")
-        imgs = lp.get("Images") or []
-
-        def _find(purposes):
-            for purpose in purposes:
-                pi = next((i for i in imgs if i.get("ImagePurpose") == purpose and i.get("Uri")), None)
-                if pi:
-                    return _ms_url(pi.get("Uri"))
-            return None
-        wide = _find(("SuperHeroArt", "TitledHeroArt", "Hero", "BrandedKeyArt", "Screenshot"))
-        tall = _find(("Poster", "BoxArt", "Tile", "Logo"))
+        wide, tall = _ms_images(p)
         price = None
         for sku in (p.get("DisplaySkuAvailabilities") or []):
             for av in (sku.get("Availabilities") or []):
@@ -318,9 +385,10 @@ def ms_products(ids, o):
 
 def _ms_ids_from_suggest(j, limit):
     """None se la risposta non ha la struttura attesa (si prova la strada successiva)."""
-    if not isinstance(j, dict) or "ResultSets" not in j:
+    if not isinstance(j, dict) or not ("ResultSets" in j or "Results" in j):
         return None
-    ids = []
+    ids = [product["ProductId"] for family in (j.get("Results") or [])
+           for product in (family.get("Products") or []) if product.get("ProductId")]
     for rs in (j.get("ResultSets") or []):
         for sg in (rs.get("Suggests") or []):
             if sg.get("Source") not in (None, "Games", "DCatAll-Products", "Iris-Products"):
@@ -359,11 +427,11 @@ def ms_search(term, o, limit=5):
 
 
 def ms_new(o, limit=12):
-    j = _get("https://reco-public.rec.mp.microsoft.com/channels/Reco/V8.0/Lists/Computed/New",
-             params={"market": o["country"], "language": o["locale"], "itemTypes": "Game",
-                     "deviceFamily": "Windows.Desktop", "count": limit, "skipItems": 0})
-    items = j.get("Items") or j.get("items") or []
-    ids = [(i.get("Id") or i.get("id")) for i in items]
+    # Il vecchio elenco delle novita' Microsoft non esiste piu': si usa "Aggiunto di
+    # recente" del Game Pass per PC. Il primo elemento descrive l'elenco e non ha id.
+    items = _get("https://catalog.gamepass.com/sigls/v2",
+                 params={"id": _MS_RECENT, "language": o["locale"], "market": o["country"]})
+    ids = [i["id"] for i in items if i.get("id")]
     return ms_products(ids[:limit], o)
 
 

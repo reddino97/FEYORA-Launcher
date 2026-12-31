@@ -225,7 +225,7 @@
         <div class="grid grid-cols-1 md:grid-cols-12 gap-gutter-sm mt-4 mb-2 items-stretch">
 
           <!-- Spotify -->
-          <div id="w-spotify" class="md:col-span-4 bg-surface-container-low/75 backdrop-blur-2xl rounded-lg p-space-md shadow-xl flex flex-col justify-between">
+          <div id="w-spotify" class="md:col-span-4 bg-surface-container-low/75 backdrop-blur-2xl rounded-2xl p-space-md shadow-xl flex flex-col justify-between border border-outline-variant/15">
             <div class="flex items-center justify-between mb-2">
               <div class="flex items-center gap-space-xs">
                 <div class="w-3 h-3 rounded-full bg-primary shadow-[0_0_8px_rgb(var(--c-primary)/0.7)]"></div>
@@ -233,8 +233,8 @@
               </div>
               <div id="sp-eq" class="eq flex items-end gap-0.5 h-4"><span></span><span></span><span></span><span></span><span></span></div>
             </div>
-            <div class="flex items-center gap-space-md">
-              <div class="w-14 h-14 rounded-DEFAULT overflow-hidden shadow-lg shrink-0 bg-surface-container-high">
+            <div class="flex items-center gap-space-md rounded-2xl bg-surface-container/70 border border-outline-variant/15 p-3">
+              <div class="w-16 h-16 rounded-xl overflow-hidden shadow-lg shrink-0 bg-surface-container-high">
                 <div id="sp-art" class="w-full h-full bg-cover bg-center flex items-center justify-center text-on-surface-variant"></div>
               </div>
               <div class="flex flex-col min-w-0 flex-1">
@@ -242,11 +242,11 @@
                 <span id="sp-artist" class="font-body-sm text-body-sm text-on-surface-variant truncate">--</span>
                 <div class="w-full h-1 rounded-full bg-surface-container-highest mt-2 overflow-hidden"><div id="sp-bar" class="h-full bg-primary rounded-full shadow-[0_0_8px_rgb(var(--c-primary)/0.7)]" style="width:0%"></div></div>
               </div>
-              <div class="flex items-center gap-space-xs shrink-0">
-                <button id="sp-prev" data-f class="fbtn w-8 h-8 rounded-full bg-surface-container-high/80 text-on-surface flex items-center justify-center cursor-pointer"><span class="material-symbols-outlined text-[18px]">skip_previous</span></button>
-                <button id="sp-play" data-f class="fbtn w-9 h-9 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center cursor-pointer"><span id="sp-play-ic" class="material-symbols-outlined text-[20px]">play_arrow</span></button>
-                <button id="sp-next" data-f class="fbtn w-8 h-8 rounded-full bg-surface-container-high/80 text-on-surface flex items-center justify-center cursor-pointer"><span class="material-symbols-outlined text-[18px]">skip_next</span></button>
-              </div>
+            </div>
+            <div class="flex items-center justify-center gap-3 mt-2">
+              <button id="sp-prev" data-f class="fbtn w-10 h-10 rounded-full bg-surface-container-high/80 text-on-surface flex items-center justify-center cursor-pointer border border-outline-variant/15 hover:border-primary/40 transition-colors"><span class="material-symbols-outlined text-[20px]">skip_previous</span></button>
+              <button id="sp-play" data-f class="fbtn w-12 h-12 rounded-full bg-primary text-on-primary flex items-center justify-center cursor-pointer shadow-[0_0_16px_rgb(var(--c-primary)/0.28)] hover:brightness-110 transition"><span id="sp-play-ic" class="material-symbols-outlined text-[22px]">play_arrow</span></button>
+              <button id="sp-next" data-f class="fbtn w-10 h-10 rounded-full bg-surface-container-high/80 text-on-surface flex items-center justify-center cursor-pointer border border-outline-variant/15 hover:border-primary/40 transition-colors"><span class="material-symbols-outlined text-[20px]">skip_next</span></button>
             </div>
             <div class="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-md text-label-md border-t border-outline-variant/15">
               <div id="sp-time" class="flex items-center gap-1.5 text-on-surface"><span class="material-symbols-outlined text-[15px] text-primary">schedule</span> 0:00 / 0:00</div>
@@ -255,21 +255,23 @@
           </div>
 
           <!-- Collegamenti: Discord e Browser -->
-          <div id="w-links" class="md:col-span-3 bg-surface-container-low/75 backdrop-blur-2xl rounded-lg p-space-md shadow-xl flex flex-col justify-between">
+          <div id="w-links" class="md:col-span-3 bg-surface-container-low/75 backdrop-blur-2xl rounded-2xl p-space-md shadow-xl flex flex-col justify-between border border-outline-variant/15">
             <div class="flex items-center justify-between mb-2">
               <div class="flex items-center gap-space-xs">
                 <div class="w-3 h-3 rounded-full bg-primary shadow-[0_0_8px_rgb(var(--c-primary)/0.7)]"></div>
                 <span id="lbl-links" class="font-label-md text-label-md text-on-surface tracking-wider uppercase font-bold" data-i18n="w.links">Collegamenti</span>
               </div>
             </div>
-            <div class="flex items-center gap-space-sm">
-              <button id="dc-open" data-f class="fbtn flex-1 flex items-center justify-center gap-space-xs h-10 rounded-full bg-surface-container-high/80 text-on-surface cursor-pointer" title="Discord">
-                <span class="material-symbols-outlined text-[18px] text-primary">headset_mic</span>
+            <div class="flex flex-col gap-2">
+              <button id="dc-open" data-f class="fbtn w-full flex items-center gap-3 rounded-2xl bg-surface-container/70 border border-outline-variant/15 px-3 py-3 text-on-surface cursor-pointer hover:border-primary/40 hover:bg-surface-container-high/70 transition-colors" title="Discord">
+                <span class="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center"><span class="material-symbols-outlined text-[20px] text-primary">headset_mic</span></span>
                 <span class="font-label-lg text-label-lg font-bold">Discord</span>
+                <span class="material-symbols-outlined ml-auto text-[18px] text-on-surface-variant">arrow_outward</span>
               </button>
-              <button id="br-open" data-f class="fbtn flex-1 flex items-center justify-center gap-space-xs h-10 rounded-full bg-surface-container-high/80 text-on-surface cursor-pointer" title="Browser" data-i18n-title="w.browser">
-                <span class="material-symbols-outlined text-[18px] text-primary">language</span>
+              <button id="br-open" data-f class="fbtn w-full flex items-center gap-3 rounded-2xl bg-surface-container/70 border border-outline-variant/15 px-3 py-3 text-on-surface cursor-pointer hover:border-primary/40 hover:bg-surface-container-high/70 transition-colors" title="Browser" data-i18n-title="w.browser">
+                <span class="w-10 h-10 rounded-xl bg-secondary/10 flex items-center justify-center"><span class="material-symbols-outlined text-[20px] text-secondary">language</span></span>
                 <span id="lbl-browser" class="font-label-lg text-label-lg font-bold" data-i18n="w.browser">Browser</span>
+                <span class="material-symbols-outlined ml-auto text-[18px] text-on-surface-variant">arrow_outward</span>
               </button>
             </div>
             <div class="flex items-center justify-between mt-3 pt-2 text-on-surface-variant font-label-md text-label-md border-t border-outline-variant/15">
@@ -465,7 +467,7 @@
         <div class="flex justify-end pt-2">
           <button id="cp-close-btn" class="flex items-center gap-2 px-6 py-2.5 rounded-full bg-surface-container-high text-on-surface-variant hover:text-on-surface font-label-md font-bold transition-all cursor-pointer">
             <span class="material-symbols-outlined text-[18px]">close</span>
-            <span data-i18n="cover.close">Chiudi [B]</span>
+            <span data-i18n="cover.close">Chiudi Ⓑ</span>
           </button>
         </div>
       </div>
@@ -514,16 +516,16 @@
 
         <div class="flex items-center gap-3 mt-2 flex-wrap">
           <button id="md-play" class="flex-1 py-3 rounded-full bg-primary-container text-on-primary-container font-headline-sm font-bold shadow-md cursor-pointer" data-i18n="det.play">
-            Avvia Gioco [A]
+            Avvia Gioco Ⓐ
           </button>
           <button id="md-cover-btn" class="px-5 py-3 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer" data-i18n="det.cover">
-            Cambia Copertina [X]
+            Cambia Copertina Ⓧ
           </button>
           <button id="md-remove" class="hidden px-5 py-3 rounded-full bg-error/20 text-error font-label-md font-bold cursor-pointer" data-i18n="det.remove">
             Rimuovi dalla libreria
           </button>
           <button id="md-close" class="px-5 py-3 rounded-full bg-surface-container-high text-on-surface-variant font-label-md font-bold cursor-pointer" data-i18n="cover.close">
-            Chiudi [B]
+            Chiudi Ⓑ
           </button>
         </div>
       </div>
@@ -532,7 +534,7 @@
 
   <!-- ===================== IMPOSTAZIONI ===================== -->
   <div id="m-settings" class="modal-overlay" role="dialog" aria-modal="true" data-i18n-aria="set.title">
-    <div class="modal-card bg-surface-container-low/95 backdrop-blur-2xl rounded-lg shadow-[0_24px_80px_rgba(0,0,0,0.85)] w-full max-w-5xl mx-4 flex overflow-hidden" style="height:min(80vh,760px)">
+    <div class="modal-card settings-modal-surface bg-surface-container-low/95 backdrop-blur-2xl rounded-lg shadow-[0_24px_80px_rgba(0,0,0,0.85)] w-full max-w-5xl mx-4 flex overflow-hidden" style="height:min(80vh,760px)">
       <aside class="w-64 shrink-0 bg-surface-container-lowest/60 p-space-md flex flex-col">
         <div class="flex items-center gap-space-sm px-space-sm pt-space-xs pb-space-md">
           <span class="material-symbols-outlined text-primary text-[26px]">tune</span>
@@ -563,10 +565,10 @@
       <p id="lstatus" class="font-body-md text-on-surface-variant" data-i18n="launch.check">Controllo libreria…</p>
       <div class="flex items-center gap-3 mt-2">
         <button id="ldone" class="hidden px-8 py-2.5 rounded-full bg-primary-container text-on-primary-container font-headline-sm font-bold cursor-pointer" data-i18n="launch.back">
-          Torna al Launcher [A]
+          Torna al Launcher Ⓐ
         </button>
         <button id="lcancel" class="px-6 py-2.5 rounded-full bg-surface-container-high text-on-surface font-label-md font-bold cursor-pointer" data-i18n="launch.cancel">
-          Annulla [B]
+          Annulla Ⓑ
         </button>
       </div>
     </div>

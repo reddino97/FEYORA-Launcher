@@ -1,0 +1,233 @@
+/* Temi e colori d'accento. Qui ci sono solo valori: forme e regole stanno negli altri fogli.
+
+   Un significato per colore:
+     --c-primary    attivo o scelto (testi e segni); il pieno dei comandi e' --c-primary-container
+     --c-focus      "sei qui", usato solo dall'anello del fuoco
+     --c-glow-a/-b  luci dell'ambiente, a sinistra e a destra
+
+   data-theme:  assente o "beta" = FEYORA, "black" = Nero, "white" = Bianco
+   data-accent: assente = FEYORA, "blue", "green", "violet", "orange"
+   I due attributi valgono anche su un singolo elemento: cosi' le anteprime nelle Impostazioni.
+   themes.py ripete i colori d'accento per l'overlay e per la pagina del telefono: un test li confronta. */
+
+:root, [data-theme] {
+  color-scheme: dark;
+  --c-surface: 6 8 11;
+  --c-surface-dim: 4 6 9;
+  --c-surface-bright: 37 48 56;
+  --c-surface-container-lowest: 6 9 13;
+  --c-surface-container-low: 12 17 23;
+  --c-surface-container: 16 21 27;
+  --c-surface-container-high: 23 30 37;
+  --c-surface-container-highest: 32 41 48;
+  --c-on-surface: 242 247 250;
+  --c-on-surface-variant: 164 173 183;
+  --c-outline: 111 139 150;
+  --c-outline-variant: 47 76 86;
+  --c-tertiary: 166 221 103;
+  --c-on-tertiary: 17 28 8;
+  --c-tertiary-container: 74 105 36;
+  --c-on-tertiary-container: 222 245 184;
+  --c-tertiary-fixed: 222 245 184;
+  --c-error: 255 180 171;
+  --c-on-error: 105 0 5;
+  --c-warn: 255 207 135;
+
+  --c-primary: 216 239 73;
+  --c-on-primary: 8 18 18;
+  --c-primary-fixed: 232 247 139;
+  --c-secondary: 36 185 210;
+  --c-on-secondary: 3 22 27;
+  --c-secondary-container: 15 75 87;
+  --c-on-secondary-container: 190 241 247;
+  --c-focus: 36 185 210;
+
+  /* Sui temi scuri il pieno e il testo hanno lo stesso colore. */
+  --c-primary-container: var(--c-primary);
+  --c-on-primary-container: var(--c-on-primary);
+  --c-primary-fixed-dim: var(--c-primary);
+  --c-secondary-fixed: var(--c-on-secondary-container);
+  --c-surface-tint: var(--c-secondary);
+  --c-glow-a: var(--c-secondary);
+  --c-glow-b: var(--c-primary);
+
+  /* Materiali */
+  --fy-action: rgb(var(--c-primary-container));
+  --fy-glass: rgb(7 14 19 / .585);
+  --fy-glass-bar: rgb(5 10 14 / .64);
+  --fy-glass-sheen: linear-gradient(135deg, rgb(var(--c-glow-a) / .07), transparent 55%, rgb(var(--c-glow-b) / .035));
+  --fy-glass-blur: 8px;
+  --fy-panel-radius: 1.25rem;
+  --fy-control-radius: .85rem;
+  --fy-shadow: 0 0 0;
+  --fy-depth: 1;
+  --fy-text-shadow: -1px 2px 3px rgb(0 0 0 / .42);
+  --fy-title-shadow: 0 0 10px rgb(var(--c-glow-a) / .55), 0 0 26px rgb(var(--c-glow-b) / .34);
+
+  /* Luci e sfondo: --fy-light va da 0 (spente) a 1 */
+  --fy-light: 1;
+  --fy-shade-side: .38;
+  --fy-shade-foot: .58;
+  --bd-filter: brightness(.65) saturate(1.05);
+  --bd-opacity: .64;
+
+  /* L'anello del fuoco: chi sta in un elenco che ritaglia lo porta all'interno. */
+  --focus-width: 3px;
+  --focus-gap: 3px;
+}
+
+/* ---- Nero: per gli schermi OLED. Il fondo e' spento davvero, senza luci. */
+[data-theme="black"] {
+  --c-surface: 0 0 0;
+  --c-surface-dim: 0 0 0;
+  --c-surface-bright: 44 46 50;
+  --c-surface-container-lowest: 0 0 0;
+  --c-surface-container-low: 10 11 13;
+  --c-surface-container: 17 18 21;
+  --c-surface-container-high: 26 28 32;
+  --c-surface-container-highest: 38 40 46;
+  --c-on-surface: 244 246 248;
+  --c-on-surface-variant: 168 173 181;
+  --c-outline: 122 128 138;
+  --c-outline-variant: 58 62 69;
+  --fy-glass: rgb(17 18 21 / .8);
+  --fy-glass-bar: rgb(17 18 21 / .8);
+  --fy-glass-sheen: none;
+  --fy-title-shadow: 0 2px 14px rgb(0 0 0 / .6);
+  --fy-light: 0;
+}
+
+/* ---- Bianco */
+[data-theme="white"] {
+  color-scheme: light;
+  --c-surface: 250 251 253;
+  --c-surface-dim: 232 235 240;
+  --c-surface-bright: 255 255 255;
+  --c-surface-container-lowest: 245 247 250;
+  --c-surface-container-low: 255 255 255;
+  --c-surface-container: 238 241 245;
+  --c-surface-container-high: 228 232 239;
+  --c-surface-container-highest: 214 220 229;
+  --c-on-surface: 13 17 23;
+  --c-on-surface-variant: 70 81 97;
+  --c-outline: 110 121 138;
+  --c-outline-variant: 176 185 197;
+  --c-tertiary: 40 104 24;
+  --c-on-tertiary: 255 255 255;
+  --c-tertiary-container: 196 236 176;
+  --c-on-tertiary-container: 14 48 6;
+  --c-tertiary-fixed: 40 104 24;
+  --c-error: 176 24 24;
+  --c-on-error: 255 255 255;
+  --c-warn: 122 74 0;
+  --fy-glass: rgb(255 255 255 / .8);
+  --fy-glass-bar: rgb(255 255 255 / .84);
+  --fy-glass-sheen: none;
+  --fy-shadow: 15 23 42;
+  --fy-depth: .34;
+  --fy-text-shadow: none;
+  --fy-title-shadow: none;
+  --fy-light: .4;
+  --fy-shade-side: .86;
+  --fy-shade-foot: .8;
+  --bd-filter: saturate(1.05);
+}
+
+/* ---- Accenti sui temi scuri. L'anello e' una tinta chiarissima dello stesso colore:
+   si stacca sia dal fondo sia da un comando pieno. FEYORA ha invece il suo ciano. */
+[data-accent="blue"] {
+  --c-primary: 116 184 255;
+  --c-on-primary: 4 18 36;
+  --c-primary-fixed: 186 218 255;
+  --c-secondary: 92 142 255;
+  --c-on-secondary: 4 14 44;
+  --c-secondary-container: 22 52 112;
+  --c-on-secondary-container: 200 220 255;
+  --c-focus: 218 236 255;
+}
+[data-accent="green"] {
+  --c-primary: 112 224 138;
+  --c-on-primary: 4 24 10;
+  --c-primary-fixed: 184 244 196;
+  --c-secondary: 48 184 140;
+  --c-on-secondary: 2 24 16;
+  --c-secondary-container: 10 70 48;
+  --c-on-secondary-container: 184 244 212;
+  --c-focus: 216 250 224;
+}
+[data-accent="violet"] {
+  --c-primary: 190 164 255;
+  --c-on-primary: 20 8 44;
+  --c-primary-fixed: 222 208 255;
+  --c-secondary: 156 120 250;
+  --c-on-secondary: 16 6 44;
+  --c-secondary-container: 62 40 130;
+  --c-on-secondary-container: 222 210 255;
+  --c-focus: 236 228 255;
+}
+[data-accent="orange"] {
+  --c-primary: 255 176 84;
+  --c-on-primary: 36 16 0;
+  --c-primary-fixed: 255 212 156;
+  --c-secondary: 244 126 78;
+  --c-on-secondary: 40 10 0;
+  --c-secondary-container: 110 44 14;
+  --c-on-secondary-container: 255 212 190;
+  --c-focus: 255 234 208;
+}
+
+/* ---- Accenti sul Bianco: i testi vanno scuri, i pieni restano vivaci. */
+[data-theme="white"] {
+  --c-primary: 82 100 0;
+  --c-on-primary: 255 255 255;
+  --c-primary-container: 206 232 48;
+  --c-on-primary-container: 8 18 18;
+  --c-primary-fixed: var(--c-primary);
+  --c-secondary: 0 104 124;
+  --c-on-secondary: 255 255 255;
+  --c-secondary-container: 196 236 244;
+  --c-on-secondary-container: 0 52 62;
+  --c-focus: 0 122 146;
+  --c-glow-a: 36 185 210;
+  --c-glow-b: var(--c-primary-container);
+}
+[data-theme="white"][data-accent="blue"] {
+  --c-primary: 11 79 214;
+  --c-primary-container: 29 107 255;
+  --c-on-primary-container: 255 255 255;
+  --c-secondary: 40 84 190;
+  --c-secondary-container: 208 224 255;
+  --c-on-secondary-container: 6 36 104;
+  --c-focus: 6 42 122;
+  --c-glow-a: 92 142 255;
+}
+[data-theme="white"][data-accent="green"] {
+  --c-primary: 0 104 50;
+  --c-primary-container: 16 128 66;
+  --c-on-primary-container: 255 255 255;
+  --c-secondary: 0 100 74;
+  --c-secondary-container: 190 238 212;
+  --c-on-secondary-container: 0 54 34;
+  --c-focus: 0 58 32;
+  --c-glow-a: 48 184 140;
+}
+[data-theme="white"][data-accent="violet"] {
+  --c-primary: 98 50 208;
+  --c-primary-container: 118 74 240;
+  --c-on-primary-container: 255 255 255;
+  --c-secondary: 112 60 196;
+  --c-secondary-container: 226 216 255;
+  --c-on-secondary-container: 44 16 110;
+  --c-focus: 48 18 122;
+  --c-glow-a: 156 120 250;
+}
+[data-theme="white"][data-accent="orange"] {
+  --c-primary: 148 66 0;
+  --c-primary-container: 246 146 44;
+  --c-on-primary-container: 36 16 0;
+  --c-secondary: 156 56 14;
+  --c-secondary-container: 255 220 198;
+  --c-on-secondary-container: 78 26 0;
+  --c-focus: 98 38 0;
+  --c-glow-a: 244 126 78;
+}

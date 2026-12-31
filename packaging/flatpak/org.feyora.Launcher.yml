@@ -1,0 +1,61 @@
+# FEYORA per Flatpak. Si costruisce con ./build-flatpak.sh, che prepara la cartella
+# build/flatpak/source con i soli file necessari.
+id: org.feyora.Launcher
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: feyora
+
+finish-args:
+  - --share=network
+  - --share=ipc            # memoria condivisa X11 e contatore FPS di Gamescope
+  - --socket=wayland
+  - --socket=x11           # la finestra dentro Gamescope e' X11
+  - --socket=pulseaudio
+  - --device=all           # controller, GPU e FUSE
+  # Librerie di Steam ed Epic, giochi aggiunti a mano e dischi esterni.
+  - --filesystem=host
+  - --filesystem=/var/lib/flatpak:ro
+  # Steam, Gamescope, emulatori e comandi audio sono quelli del sistema (host.py).
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.mpris.MediaPlayer2.*
+  - --talk-name=org.freedesktop.ScreenSaver   # schermo acceso mentre si gioca
+  - --system-talk-name=org.freedesktop.PolicyKit1     # la password in modalita' gioco
+
+modules:
+  - python-packages.json
+
+  - name: feyora
+    buildsystem: simple
+    build-options:
+      strip: false             # il runtime di Discord si distribuisce cosi' com'e'
+      no-debuginfo: true
+    build-commands:
+      - mkdir -p /app/share/feyora /app/lib/feyora
+      - cp -a *.py static linux_session /app/share/feyora/
+      - install -Dm755 feyora.sh /app/bin/feyora
+      # solo con Gamescope: inizio (build-flatpak.sh --legacy toglie queste righe)
+      - mkdir -p /app/lib/feyora/gamescope-vulkan
+      - install -Dm755 -t /app/share/feyora run-gamescope.sh flatpak-gamescope.sh flatpak-session.sh
+      # Questi due file vengono caricati dai giochi, con le librerie del sistema.
+      - >-
+        c++ -std=c++20 -O2 -fPIC -shared -static-libstdc++ -static-libgcc -Wall -Wextra
+        -Wno-missing-field-initializers -o /app/lib/feyora/gamescope-vulkan/libfeyora_gamescope_hud.so
+        vulkan_layer/feyora_vulkan_layer.cpp -ldl
+      - >-
+        c++ -std=c++20 -O2 -fPIC -shared -static-libstdc++ -static-libgcc -Wall -Wextra
+        -o /app/lib/feyora/gamescope-vulkan/libfeyora_gamescope_glx.so
+        vulkan_layer/feyora_glx_hook.cpp -lGL -ldl
+      - install -Dm644 -t /app/lib/feyora/gamescope-vulkan vulkan_layer/VK_LAYER_FEYORA_gamescope_hud.json
+      # solo con Gamescope: fine
+      # Presente solo se build-flatpak.sh ha trovato il Discord Social SDK.
+      - >-
+        if [ -d discord-sdk ]; then DISCORD_SOCIAL_SDK_ROOT="$PWD/discord-sdk"
+        bash scripts/build_discord_bridge.sh /app/lib/feyora/discord; fi
+      - install -Dm644 static/icon.png /app/share/icons/hicolor/512x512/apps/$FLATPAK_ID.png
+      - install -Dm644 -t /app/share/applications $FLATPAK_ID.desktop
+      - install -Dm644 -t /app/share/metainfo $FLATPAK_ID.metainfo.xml
+      - python3 -m compileall -q /app/share/feyora /app/lib/python3*
+    sources:
+      - type: dir
+        path: ../../build/flatpak/source

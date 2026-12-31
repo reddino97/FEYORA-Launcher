@@ -1,4 +1,4 @@
-"""On-demand native Control Center painting, using Feyora's Nexus palette."""
+"""On-demand native Control Center painting, using Feyora's teal/lime palette."""
 import ctypes
 from ctypes import wintypes
 import time
@@ -9,16 +9,16 @@ def rgb(r, g, b):
     return r | g << 8 | b << 16
 
 
-BACKGROUND = rgb(10, 12, 16)
-SURFACE = rgb(22, 24, 27)
-CARD = rgb(32, 35, 40)
-BORDER = rgb(44, 49, 57)
-PRIMARY = rgb(195, 245, 255)
-ON_PRIMARY = rgb(0, 54, 61)
-TEXT = rgb(230, 235, 241)
-MUTED = rgb(174, 183, 194)
-SELECTED = rgb(35, 53, 60)
-SECONDARY = rgb(205, 189, 255)
+BACKGROUND = rgb(7, 17, 21)
+SURFACE = rgb(15, 54, 55)
+CARD = rgb(22, 68, 63)
+BORDER = rgb(22, 68, 63)  # Tinted legacy backing; panels do not draw strokes.
+PRIMARY = rgb(216, 239, 73)
+ON_PRIMARY = rgb(16, 24, 9)
+TEXT = rgb(242, 247, 250)
+MUTED = rgb(174, 189, 200)
+SELECTED = rgb(30, 78, 70)
+SECONDARY = rgb(36, 185, 210)
 
 CATEGORIES = ("Home", "Scaling", "Prestazioni", "Audio", "Discord", "Acquisizioni", "Sistema")
 ICONS = ("\ue80f", "\ue740", "\ue9d9", "\ue767", "\ue8d4", "\ue722", "\ue713")
@@ -226,7 +226,7 @@ class HudRenderer:
 
         def box(x, y, w, h, fill, border):
             brush = g.CreateSolidBrush(fill)
-            pen = g.CreatePen(0, 1, border)
+            pen = g.CreatePen(0, 1, fill)
             old_brush = g.SelectObject(hdc, brush)
             old_pen = g.SelectObject(hdc, pen)
             g.RoundRect(hdc, x, y, x + w, y + h, 10, 10)
@@ -285,6 +285,7 @@ class HudRenderer:
                                  round(ox + (x + w) * scale), round(oy + (y + h) * scale))
 
         def box(x, y, w, h, fill, border=None, radius=18):
+            border = None  # Tonal surfaces, including focus, replace outlines.
             r = rect(x, y, w, h)
             if self._round_rect(graphics, r.left, r.top, r.right - r.left, r.bottom - r.top,
                                 round(radius * scale), fill, border, max(1, round(scale))):
@@ -334,7 +335,6 @@ class HudRenderer:
         text("CONTROL CENTER", 73, 40, 200, 16, 11, MUTED)
         text(time.strftime("%H:%M"), 978, 18, 116, 28, 22, PRIMARY, True, True)
         text(time.strftime("%d / %m"), 978, 45, 116, 15, 11, MUTED, center=True)
-        box(24, 76, 1072, 1, BORDER, radius=0)
 
         tab_w = 1072 / len(CATEGORIES)
         for i, name in enumerate(CATEGORIES):

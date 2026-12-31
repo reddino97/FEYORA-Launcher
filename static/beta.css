@@ -1,0 +1,63 @@
+/* FEYORA Beta: una Home piu' leggera, in prova. Tocca solo la Home: per promuoverla basta togliere
+   il prefisso del tema, per scartarla basta togliere questo foglio e la voce da THEMES.
+
+   Restano lo sfondo, il titolo e "Avvia gioco". Musica, collegamenti e telemetria compaiono
+   scendendo sotto la fila dei giochi, che si alza per far loro posto. */
+
+[data-theme="beta"] {
+  --fy-light: .55;
+  --fy-shade-side: .72;
+  --fy-shade-foot: .9;
+  --bd-opacity: .95;
+  --bd-filter: brightness(.86) saturate(1.06);
+}
+
+:root[data-theme="beta"] {
+  & #home-content:not(.hidden) { position: relative; justify-content: flex-end; }
+
+  /* ---- gioco scelto: un titolo grande e una riga di dati, senza etichette */
+  & :is(#hero-badges, #home-content div:has(> #hero-category-label), #sort-label, #carousel-section > div:first-child) { display: none; }
+  & #hero-spotlight { min-height: 0; margin-top: 0; }
+  & #hero-title { font-size: clamp(2.6rem, 7.4vh, 5.4rem); line-height: 1.06; text-transform: none; }
+  & #hero-subtitle { font: 650 1.1rem/1.4 Manrope, sans-serif; letter-spacing: 0; text-transform: none; }
+  & #hero-specs { gap: 0; font: 600 1rem/1.4 Manrope, sans-serif; }
+  & #hero-specs > span { gap: 0; padding: 0; background: none; color: rgb(var(--c-on-surface-variant)); font: inherit; letter-spacing: 0; }
+  & #hero-specs > span + span::before { content: "·"; margin: 0 .5rem; }
+  & #hero-specs .material-symbols-outlined { display: none; }
+
+  /* ---- un comando solo; gli altri sono icone, coi tasti scritti in basso */
+  & #btn-play { min-height: 60px; padding-inline: 2.4rem; }
+  & :is(#btn-menu, #btn-fav, #btn-details) { justify-content: center; width: 52px; height: 52px; padding: 0; }
+  & :is(#btn-menu, #btn-fav, #btn-details) .material-symbols-outlined { font-size: 1.45rem; }
+  & :is(#lbl-menu, #fav-label, #lbl-details) { display: none; }
+
+  /* ---- la parte bassa sta gia' al suo posto, invisibile: cosi' il fuoco ci arriva senza far scorrere la pagina */
+  & #home-widgets {
+    position: absolute;
+    z-index: -1;
+    inset: auto var(--home-inset) calc(var(--hints-height) + .4rem);
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+    translate: 0 1.5rem;
+  }
+  & :is(#home-widgets, #hero-spotlight, #carousel-section) { transition: opacity .26s ease, translate .34s cubic-bezier(.2,.8,.2,1); }
+  & #home-content:has(#home-widgets .focused) {
+    & #home-widgets { z-index: 1; opacity: 1; pointer-events: auto; translate: 0 0; }
+    & :is(#carousel-section, #hero-spotlight) { translate: 0 -11.5rem; }
+  }
+  &.compact-height #home-content:has(#home-widgets .focused) :is(#carousel-section, #hero-spotlight) { translate: 0 -10rem; }
+
+  /* ---- "sotto c'e' altro" */
+  & #home-content:has(#home-widgets > div:not(.hidden))::after {
+    content: "keyboard_arrow_down";
+    position: absolute;
+    left: var(--home-inset);
+    bottom: .35rem;
+    color: rgb(var(--c-on-surface) / .6);
+    font: 400 2rem/1 "Material Symbols Outlined";
+    font-feature-settings: "liga";
+    transition: opacity .2s ease;
+  }
+  & #home-content:has(#home-widgets .focused)::after { opacity: 0; }
+}

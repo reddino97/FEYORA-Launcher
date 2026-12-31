@@ -1,0 +1,8 @@
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+export FEYORA_GAMESCOPE_LAYER_DIR="$HERE/usr/lib/FEYORA/gamescope-vulkan"
+if [ "${FEYORA_RUN_GAMESCOPE:-0}" = "1" ]; then
+  export FEYORA_APPIMAGE_EXECUTABLE="$HERE/usr/lib/FEYORA/FEYORA"
+  exec "$HERE/usr/share/feyora/run-gamescope.sh" "$@"
+fi
+exec "$HERE/usr/lib/FEYORA/FEYORA" "$@"

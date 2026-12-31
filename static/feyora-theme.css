@@ -1,0 +1,508 @@
+/* Il disegno di FEYORA, uguale per tutti i temi: i colori arrivano da themes.css.
+
+   Tailwind (app.css) e' caricato nello strato "tailwind": qualunque regola di questi fogli lo batte,
+   senza bisogno di !important. */
+
+/* Niente bordi, contorni e ombre dalle classi di Tailwind: la gerarchia la fanno i fondi.
+   Peso zero, cosi' chi ne vuole uno lo scrive e basta. */
+:where(#app, #download-tray) * { border-color: transparent; outline: none; box-shadow: none; }
+
+/* ==================== "SEI QUI" ==================== */
+/* L'unico segno del fuoco in tutta l'interfaccia. Negli elenchi che ritagliano --focus-gap
+   diventa negativo e l'anello passa all'interno. */
+#app :is(.focused, :focus-visible), #download-tray :focus-visible {
+  outline: var(--focus-width) solid rgb(var(--c-focus));
+  outline-offset: var(--focus-gap);
+}
+/* Mentre si scrive il fuoco e' sulla tastiera a schermo: il campo e' solo "attivo". */
+html.typing #app .focused:not(:focus) { outline: none; }
+html.typing #app :focus-visible { outline: 2px solid rgb(var(--c-primary)); }
+#app button:disabled { cursor: default; opacity: .5; }
+
+/* ==================== SFONDO ==================== */
+html.boot-preload #boot-screen { background: #000; }
+html.boot-preload #boot-screen * { visibility: hidden; animation: none !important; }
+
+.backdrop-shade {
+  background: linear-gradient(90deg, rgb(var(--c-surface) / var(--fy-shade-side)), rgb(var(--c-surface) / calc(var(--fy-shade-side) * .21)) 72%, transparent),
+              linear-gradient(0deg, rgb(var(--c-surface) / var(--fy-shade-foot)), transparent 70%);
+}
+html.home-entry-pending .backdrop-layer { opacity: 0 !important; transition: none !important; }
+html.home-entry-reveal .backdrop-layer.active {
+  animation: fy-home-backdrop-reveal 2850ms cubic-bezier(.2,.8,.2,1) both;
+  transition: none !important;
+}
+@keyframes fy-home-backdrop-reveal {
+  from { opacity: 0; transform: scale(1.06); }
+  to { opacity: min(1, calc(var(--bd-opacity) * var(--bd-mult, 1))); transform: scale(1); }
+}
+
+/* Luci dell'ambiente: due colori, il polviscolo e i fasci lenti. */
+#ambient-canvas {
+  opacity: var(--fy-light);
+  background:
+    linear-gradient(to top, rgb(var(--c-glow-a) / .32) 0%, rgb(var(--c-glow-a) / .23) 7%, rgb(var(--c-glow-a) / .1) 15%, rgb(var(--c-glow-b) / .1) 25%, transparent 38%),
+    radial-gradient(ellipse 32% 30% at 27% 82%, rgb(var(--c-glow-a) / .28) 0%, rgb(var(--c-glow-a) / .1) 42%, transparent 78%),
+    radial-gradient(ellipse 34% 30% at 80% 82%, rgb(var(--c-glow-b) / .23) 0%, rgb(var(--c-glow-b) / .07) 45%, transparent 80%),
+    radial-gradient(ellipse 30% 24% at 7% 36%, rgb(var(--c-glow-a) / .12), transparent 76%),
+    radial-gradient(ellipse 34% 28% at 54% 5%, rgb(var(--c-glow-a) / .07), transparent 78%);
+}
+#ambient-glow {
+  top: 30%;
+  left: 2%;
+  width: 68vw;
+  height: 58vh;
+  opacity: .78;
+  filter: blur(112px);
+  mix-blend-mode: screen;
+  transition: background-color .55s ease, opacity .55s ease;
+}
+:root[data-theme="white"] #ambient-glow { mix-blend-mode: normal; }
+#ambient-canvas::before,
+#ambient-canvas::after {
+  content: "";
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+}
+#ambient-canvas::before {
+  opacity: .42;
+  background-image:
+    radial-gradient(circle, rgb(var(--c-on-secondary-container) / .5) 0 10pt, transparent 13pt),
+    radial-gradient(circle, rgb(var(--c-glow-b) / .58) 0 14pt, transparent 18pt),
+    radial-gradient(circle, rgb(255 255 255 / .52) 0 19pt, transparent 23pt),
+    radial-gradient(circle, rgb(var(--c-glow-a) / .5) 0 25pt, transparent 30pt),
+    radial-gradient(circle, rgb(242 247 250 / .38) 0 31pt, transparent 35pt);
+  background-size: 271px 229px, 347px 293px, 419px 367px, 563px 487px, 691px 593px;
+  background-position: 0 0, 61px 43px, 127px 89px, 53px 147px, 233px 81px;
+  animation: fy-dust-drift 24s linear infinite, fy-dust-twinkle 7s ease-in-out infinite alternate;
+}
+#ambient-canvas::after {
+  opacity: .17;
+  filter: blur(26px);
+  background:
+    linear-gradient(118deg, transparent 23%, rgb(var(--c-glow-a) / .38) 42%, transparent 58%),
+    linear-gradient(118deg, transparent 56%, rgb(var(--c-glow-b) / .28) 69%, transparent 82%);
+  transform: translate3d(-5%, 0, 0) rotate(-4deg) scale(1.12);
+  animation: fy-dust-light 18s ease-in-out infinite alternate;
+}
+/* Il polviscolo disegnato da ambient-dust.js prende il posto di quello ripetuto. */
+#ambient-canvas.independent-dust::before { display: none; }
+#ambient-canvas.independent-dust::after {
+  animation: none;
+  transform: none;
+  background:
+    linear-gradient(118deg, transparent calc(var(--dust-beam-a, 42%) - 19%), rgb(var(--c-glow-a) / .38) var(--dust-beam-a, 42%), transparent calc(var(--dust-beam-a, 42%) + 16%)),
+    linear-gradient(118deg, transparent calc(var(--dust-beam-b, 69%) - 13%), rgb(var(--c-glow-b) / .28) var(--dust-beam-b, 69%), transparent calc(var(--dust-beam-b, 69%) + 13%));
+}
+@keyframes fy-dust-drift {
+  to { background-position: 274px 242px, -382px 334px, 526px -442px, -467px 381px, 625px -519px; }
+}
+@keyframes fy-dust-twinkle { from { opacity: .28; } to { opacity: .52; } }
+@keyframes fy-dust-light {
+  from { translate: -5% -1.5%; opacity: .08; }
+  to { translate: 6% 2%; opacity: .24; }
+}
+html.reduce-motion :is(#ambient-canvas::before, #ambient-canvas::after) { animation: none !important; }
+
+/* La luce ai piedi della Home. */
+#carousel-section::after {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  pointer-events: none;
+  inset: auto -8vw -9vh;
+  height: 36vh;
+  opacity: var(--fy-light);
+  background:
+    radial-gradient(ellipse at 20% 100%, rgb(var(--c-glow-a) / .82), transparent 67%),
+    radial-gradient(ellipse at 77% 100%, rgb(var(--c-glow-b) / .68), transparent 66%),
+    linear-gradient(to top, rgb(var(--c-glow-a) / .28), transparent 88%);
+  filter: blur(28px);
+}
+
+/* ==================== CARATTERI E ICONE ==================== */
+.material-symbols-outlined { font-variation-settings: 'FILL' 0, 'wght' 500, 'GRAD' 0, 'opsz' 24; }
+:where(#app) :is(h1, h2, h3, p, label, .font-label-md, .font-label-lg) { text-shadow: var(--fy-text-shadow); }
+#app :is(button, .tab, [data-f]) * { text-shadow: none; }
+#app :is(#hero-title, #sh-title, .emu-game-title) { text-shadow: var(--fy-title-shadow); }
+
+/* ==================== TESTATA ==================== */
+.app-header {
+  background: linear-gradient(to bottom,
+    rgb(var(--c-surface) / .86) 0%,
+    rgb(var(--c-surface) / .64) 22%,
+    rgb(var(--c-surface) / .34) 52%,
+    rgb(var(--c-surface) / .1) 80%,
+    transparent 100%);
+}
+#cats-nav, #avbtn, .header-quick-actions {
+  border: 1px solid transparent;
+  background: var(--fy-glass);
+  -webkit-backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.18);
+  backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.18);
+}
+#cats-nav {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  overflow-x: auto;
+  padding-inline: 1rem;
+  scroll-padding-inline: 1rem;
+  background: var(--fy-glass-bar);
+}
+#cats-nav, #carousel-rail, #emu-grid { scrollbar-width: none; }
+:is(#cats-nav, #carousel-rail, #emu-grid)::-webkit-scrollbar { display: none; }
+
+/* Solo la sezione aperta mostra il nome; le altre restano icone. */
+#cats-nav .tab {
+  --focus-gap: 1px;
+  flex-shrink: 0;
+  justify-content: center;
+  min-width: 42px;
+  min-height: 40px;
+  padding-inline: .8rem;
+  white-space: nowrap;
+  transition: min-width .2s ease, padding .2s ease, background-color .18s ease, color .18s ease;
+}
+#cats-nav .tab .tab-label {
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-width .22s ease, opacity .16s ease;
+}
+#cats-nav .tab:not([aria-current="page"]) { gap: 0; }
+#cats-nav .tab[aria-current="page"] { padding-inline: 1.15rem; }
+#cats-nav .tab[aria-current="page"] .tab-label { max-width: 16rem; opacity: 1; }
+#cats-nav .tab.bg-primary-container { background: var(--fy-action); color: rgb(var(--c-on-primary-container)); }
+
+.header-status-area { gap: .75rem; }
+.header-status-cluster { display: flex; align-items: center; gap: .375rem; }
+.header-indicator, #gp-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 40px;
+  padding: .5rem .65rem;
+}
+:is(.header-indicator, #gp-pill, #hero-platform-pill, #hero-custom-art-badge, #hero-specs > span) {
+  border: 0;
+  border-radius: 999px;
+  background: var(--fy-glass-sheen), var(--fy-glass);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.header-indicator, #gp-pill { color: rgb(var(--c-on-surface-variant)); }
+.header-status-label { font: 600 .75rem/1.3 Manrope, sans-serif; letter-spacing: 0; }
+.header-status-cluster .material-symbols-outlined { font-size: 19px; line-height: 1; }
+.header-status-cluster [data-state="online"] { color: rgb(var(--c-primary)); }
+#net-pill[data-state="offline"] { color: rgb(var(--c-error)); }
+.gp-icons { display: inline-flex; align-items: center; gap: .12rem; }
+#gp-pill .gp-icon { font-size: 19px; line-height: 1; }
+#gp-pill .gp-color-0 { color: rgb(var(--c-primary)); }
+#gp-pill .gp-color-1 { color: rgb(var(--c-secondary)); }
+#gp-pill .gp-color-2 { color: rgb(var(--c-tertiary)); }
+#gp-pill .gp-color-3 { color: rgb(var(--c-on-surface)); }
+#gp-pill[data-state="offline"] { color: rgb(var(--c-on-surface-variant)); }
+#gp-pill[data-state="offline"] .gp-icon { color: rgb(var(--c-on-surface-variant) / .55); }
+.header-quick-actions { display: flex; align-items: center; gap: .25rem; padding: .25rem; border-radius: 1rem; }
+.header-quick-actions button { --focus-gap: 0px; min-width: 40px; min-height: 40px; border-radius: .75rem; }
+@media (max-width: 1500px) {
+  .header-status-label { display: none; }
+  .header-indicator, #gp-pill { width: 36px; padding-inline: .4rem; }
+}
+@media (max-width: 1200px) {
+  .app-header > div {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: .75rem;
+    padding-inline: 1.5rem;
+  }
+  .app-header > div > div { grid-column: auto; min-width: 0; }
+  .app-header > div > div:first-child > div { display: none; }
+  .app-header > div > div:nth-child(2) > span { display: none; }
+  #user-nickname { max-width: 9ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
+@media (max-width: 760px) {
+  .app-header > div { padding-inline: 1rem; gap: .5rem; }
+  .app-header > div > div:last-child > div:last-child { display: none; }
+  .header-status-area, .header-status-cluster { gap: .25rem; }
+  #avbtn > div:last-child { display: none; }
+  #fsbtn { display: none; } /* F11 resta: qui serve il posto per le Impostazioni. */
+  #cats-nav .tab { padding-inline: .65rem; }
+}
+
+/* ==================== HOME ==================== */
+/* Scorre solo se serve: dipende da schermo, ingrandimento e lunghezza dei testi tradotti. */
+#home-content {
+  --home-gutter: 2.5rem;
+  --home-inset: max(var(--home-gutter), calc((100vw - 1720px) / 2 + var(--home-gutter)));
+  max-width: none;
+  padding-inline: var(--home-inset);
+}
+@media (min-width: 1024px) { #home-content { --home-gutter: 3.5rem; } }
+#home-content:not(.hidden) {
+  flex: 1 1 0;
+  overflow: visible;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--c-outline) / .5) transparent;
+  scroll-padding-block: 1.5rem;
+  padding-bottom: calc(var(--hints-height) + .4rem);
+}
+#home-content > * { flex-shrink: 0; }
+@media (max-height: 800px), (max-width: 1100px) { #home-content { gap: 1.25rem; } }
+
+/* ---- gioco scelto: i dati essenziali; gli altri stanno nei Dettagli */
+#hero-stats { display: none; }
+#hero-spotlight { min-height: clamp(12rem, 28vh, 16rem); }
+#hero-spotlight > div:first-child { max-width: min(100%, 64rem); }
+#hero-title { letter-spacing: -.035em; }
+/* Il riquadro ritaglia i titoli lunghi: il margine interno lascia intere lettere e luce. */
+#hero-title-box { width: calc(100% + 4rem); max-width: none; margin: -.1rem -2rem -.7rem; padding: .6rem 2rem 1.2rem; }
+#hero-subtitle { color: rgb(var(--c-on-surface-variant)); letter-spacing: .06em; }
+#hero-status-pill { background: rgb(var(--c-primary) / .13); color: rgb(var(--c-primary)); }
+#hero-status-pill > .animate-pulse { display: none; }
+:is(#hero-category-label, #hero-specs .material-symbols-outlined) { color: rgb(var(--c-primary)); }
+#hero-size-pill { color: rgb(var(--c-on-surface)); }
+
+#actions-strip { gap: .75rem; }
+:is(#btn-play, #md-play, #dc-main, .emu-manager-action.install, .emu-folder-button.primary) {
+  border-radius: var(--fy-control-radius);
+  background: var(--fy-action);
+  color: rgb(var(--c-on-primary-container));
+}
+#btn-play { min-height: 52px; border-radius: 999px; }
+#btn-menu, #btn-fav, #btn-details {
+  min-height: 48px;
+  padding: .7rem 1.2rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--fy-glass);
+  -webkit-backdrop-filter: blur(6px) saturate(1.12);
+  backdrop-filter: blur(6px) saturate(1.12);
+}
+:is(#btn-menu, #btn-details) .material-symbols-outlined { color: rgb(var(--c-on-surface-variant)); }
+#btn-fav .material-symbols-outlined { color: rgb(var(--c-primary)); }
+#actions-strip :is(#lbl-menu, #fav-label, #lbl-details) { font-size: .9375rem; line-height: 1.4; }
+@media (hover: hover) {
+  #btn-play:not(:disabled):hover { filter: brightness(1.08); }
+  #cats-nav .tab:not(.bg-primary-container):hover { background: rgb(var(--c-surface-container-high)); }
+}
+
+/* ---- tessere: la fila va da un bordo all'altro dello schermo */
+#carousel-section { position: static; isolation: auto; overflow: visible; }
+#carousel-rail, #emu-grid:not(.hidden) {
+  width: auto;
+  /* Spazio per la tessera ingrandita, compensato per non spostare la fila. */
+  padding: 7rem calc(var(--home-inset) + var(--tile-overhang));
+  margin: -3.5rem calc(-1 * var(--home-inset));
+  scroll-padding: 0 calc(var(--home-inset) + var(--tile-overhang));
+}
+/* Un ottavo della tessera: la tessera scelta, ingrandita, parte esattamente sotto il titolo. */
+:root { --tile-overhang: 3.1%; }
+:root.tile-layout-portrait { --tile-overhang: calc(clamp(160px, 19vh, 220px) / 8); }
+:root.compact-height { --tile-overhang: 1.6875rem; }
+:root.compact-height.tile-layout-portrait { --tile-overhang: 1rem; }
+:root.short-height { --tile-overhang: 1.4375rem; }
+:root.short-height.tile-layout-portrait { --tile-overhang: .8625rem; }
+
+#app .game-card {
+  border-radius: 2rem;
+  overflow: visible;
+  background-color: rgb(var(--c-surface-container));
+  box-shadow: -3px 5px 11px rgb(var(--fy-shadow) / calc(.68 * var(--fy-depth)));
+  /* La tessera scelta cresce del 25%: le vicine le fanno posto spostandosi di un ottavo
+     della loro larghezza. Solo trasformazioni, cosi' la fila non si reimpagina mai. */
+  transform: translateX(-12.5%) scale(1);
+  margin-inline: 0;
+  transition: transform .34s cubic-bezier(.25,.7,.25,1);
+}
+#app .game-card .art { border-radius: inherit; margin-bottom: 0; }
+#app .game-card .art::after { background: none; }
+#app .game-card .art > .text-error { color: rgb(var(--c-on-surface)); }
+#app .game-card.sel {
+  z-index: 20;
+  isolation: isolate;
+  transform: translateX(0) scale(1.25);
+  background-color: rgb(var(--c-surface-container-high));
+  box-shadow: 0 14px 30px rgb(var(--fy-shadow) / calc(.62 * var(--fy-depth)));
+}
+/* Scelta, ma il fuoco e' altrove: anello sottile col colore di cio' che e' attivo. */
+#app .game-card.sel:not(.focused) { outline: 2px solid rgb(var(--c-primary) / .8); outline-offset: var(--focus-gap); }
+#app .game-card.sel ~ .game-card { transform: translateX(12.5%) scale(1); }
+#app .game-card.add-tile.sel .font-body-sm { color: rgb(var(--c-on-surface)); }
+/* Una luce attraversa la prima copertina all'avvio. */
+#app .game-card.boot-light-sweep .art::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(112deg, transparent 26%, rgb(var(--c-glow-a) / 0) 37%, rgb(var(--c-glow-a) / .72) 43%, transparent 51%),
+    linear-gradient(112deg, transparent 43%, rgb(var(--c-glow-b) / 0) 51%, rgb(var(--c-glow-b) / .68) 57%, transparent 65%);
+  background-size: 220% 100%;
+  background-position: 130% 0;
+  mix-blend-mode: screen;
+  animation: fy-light-sweep 2800ms cubic-bezier(.18,.72,.24,1) both;
+}
+@keyframes fy-light-sweep {
+  0% { opacity: 0; background-position: 130% 0; }
+  18% { opacity: .9; }
+  72% { opacity: .7; background-position: -30% 0; }
+  100% { opacity: 0; background-position: -70% 0; }
+}
+
+/* ---- musica, collegamenti, telemetria */
+#home-widgets > div {
+  border: 0;
+  border-radius: var(--fy-panel-radius);
+  background: var(--fy-glass-sheen), var(--fy-glass);
+  box-shadow: -4px 7px 18px rgb(var(--fy-shadow) / calc(.38 * var(--fy-depth)));
+  -webkit-backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.15);
+  backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.15);
+}
+:is(#w-spotify, #w-links) > div:first-child > div:first-child > div { display: none; }
+#home-widgets :is(#sp-prev, #sp-play, #sp-next) { width: 44px; height: 44px; flex-shrink: 0; }
+#w-links > div:nth-child(2) { flex-wrap: wrap; }
+#w-links :is(#dc-open, #br-open) { min-height: 44px; padding-inline: .75rem; }
+.telemetry-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: .75rem;
+  min-width: 0;
+  padding: 1rem;
+}
+.telemetry-head, .telemetry-title, .telemetry-readout, .telemetry-label,
+.telemetry-memory, .telemetry-foot { display: flex; align-items: center; }
+.telemetry-head, .telemetry-readout { justify-content: space-between; gap: .75rem; }
+.telemetry-title {
+  gap: .4rem;
+  color: rgb(var(--c-primary));
+  font: 700 11px/16px "JetBrains Mono", monospace;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+:is(.telemetry-title, .telemetry-label, .telemetry-foot) .material-symbols-outlined { font-size: 15px; color: rgb(var(--c-primary)); }
+.telemetry-count {
+  padding: .15rem .5rem;
+  border-radius: 999px;
+  background: rgb(var(--c-primary) / .12);
+  color: rgb(var(--c-primary));
+  font: 700 10px/14px "JetBrains Mono", monospace;
+}
+.telemetry-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.telemetry-metric { display: flex; flex-direction: column; gap: .45rem; min-width: 0; }
+.telemetry-label { gap: .35rem; color: rgb(var(--c-on-surface)); font: 600 11px/16px "JetBrains Mono", monospace; }
+.telemetry-memory { gap: .5rem; color: rgb(var(--c-primary)); font: 600 10px/14px "JetBrains Mono", monospace; }
+.telemetry-value { color: rgb(var(--c-on-surface)); font: 600 10px/14px "JetBrains Mono", monospace; }
+.telemetry-memory .telemetry-value { color: rgb(var(--c-primary)); }
+.telemetry-track { height: 4px; overflow: hidden; border-radius: 999px; background: rgb(var(--c-on-surface) / .14); }
+.telemetry-fill { height: 100%; border-radius: inherit; background: rgb(var(--c-primary)); transition: width .35s ease; }
+.telemetry-foot {
+  gap: .4rem;
+  padding-top: .55rem;
+  color: rgb(var(--c-on-surface-variant));
+  font: 500 10px/15px "JetBrains Mono", monospace;
+}
+@media (max-width: 900px) { .telemetry-metrics { gap: .6rem; } }
+
+/* ==================== EMU ==================== */
+/* Le copertine si presentano come nella Home. */
+#emu-grid :is(.emu-game-caption, .emu-selected-chip, .emu-platform-badge) { display: none; }
+#emu-grid .art { min-height: 180px; }
+.emu-manager-card-title { font-size: 1.125rem; line-height: 1.35; }
+.emu-manager-card-subtitle, .emu-manager-card-meta,
+.emu-helper-copy span:last-child, .emu-core-picker, .emu-core-select,
+.emu-folder-header p, .emu-folder-path-row code, .emu-folder-status,
+.emu-folder-entry span:last-child, .emu-game-system {
+  font-size: .875rem;
+  line-height: 1.5;
+}
+.emu-manager-state, .emu-manual-setup-tag, .emu-platform-badge,
+.emu-selected-chip { font-size: .8125rem; line-height: 1.4; }
+.emu-manager-action, .emu-folder-button, #emu-helper-link,
+.emu-helper-copy strong, .emu-game-title { font-size: .9375rem; line-height: 1.4; }
+.emu-manager-card-subtitle, .emu-helper-copy strong, .emu-manager-state { white-space: normal; }
+.emu-manager-card-meta { gap: .5rem 1rem; }
+.emu-manager-card :is(.emu-manager-action, .emu-core-select) { min-height: 44px; }
+.emu-manager-card .emu-core-picker { gap: .5rem; }
+.emu-folder-entry { min-height: 64px; }
+
+/* ==================== PANNELLI, FINESTRE E AVVISI ==================== */
+.modal-overlay { background-color: rgb(var(--c-surface-container-lowest) / .82); }
+.modal-overlay .modal-card, #details-card, .emu-folder-dialog {
+  border: 0;
+  border-radius: var(--fy-panel-radius);
+  background-color: rgb(var(--c-surface-container-low) / .96);
+}
+#app .modal-overlay.on > .modal-card { animation: fy-panel-enter .24s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes fy-panel-enter { from { opacity: 0; transform: translateY(14px) scale(.99); } to { opacity: 1; transform: none; } }
+
+#toast, .download-card { border: 1px solid transparent; }
+#toast { border-radius: 1rem; background: rgb(var(--c-surface-container-high)); color: rgb(var(--c-on-surface)); }
+.download-card {
+  border-radius: var(--fy-panel-radius);
+  background: rgb(var(--c-surface-container-low) / .98);
+  color: rgb(var(--c-on-surface));
+}
+.download-heading > span { color: rgb(var(--c-on-surface-variant)); }
+.download-detail { color: rgb(var(--c-on-surface-variant)); }
+.download-track { background: rgb(var(--c-surface-container-highest)); }
+.download-fill { background: var(--fy-action); }
+.complete .download-heading > span { color: rgb(var(--c-primary)); }
+.download-card.failed { background: linear-gradient(rgb(var(--c-error) / .12), rgb(var(--c-error) / .12)), rgb(var(--c-surface-container)); }
+.failed .download-fill { background: rgb(var(--c-error)); }
+
+/* ==================== PRIMO AVVIO ==================== */
+#app .first-run-feature.installed { background: rgb(var(--c-tertiary-container) / .18); }
+#app .first-run-secondary { background: #24323e; }
+.first-run-actions { max-width: 700px; margin-inline: auto; }
+.first-run-actions button { flex: 1 1 0; min-width: 0; }
+.first-run-hint { color: #aeb9c7; }
+@media (max-width: 680px) {
+  .first-run-actions { align-items: center; }
+  .first-run-actions button { flex: auto; width: 100%; }
+}
+
+/* ==================== I TASTI, IN BASSO A DESTRA ==================== */
+/* Sempre qui, in ogni pagina e sopra le finestre: li scrive renderHints(). */
+:root { --hints-height: 2.9rem; }
+#pad-hints {
+  position: fixed;
+  z-index: 9100;      /* sopra il primo avvio, sotto la tastiera */
+  inset: auto 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  height: var(--hints-height);
+  padding: 0 clamp(1.5rem, 3.2vw, 3.75rem);
+  color: rgb(var(--c-on-surface));
+  font: 650 .92rem/1 Manrope, sans-serif;
+  text-shadow: var(--fy-text-shadow);
+  pointer-events: none;
+}
+#pad-hints > span { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
+#pad-hints .pad-key { width: 1.6rem; height: 1.6rem; }
+#pad-hints kbd { min-width: 1.6rem; margin: 0; }
+#pad-hints:empty, #pad-hints[hidden], html.typing #pad-hints { display: none; }
+
+/* ==================== MOVIMENTO ==================== */
+#app :is(button, .store-card, .owned-game, .emu-manager-card) {
+  transition: background-color .18s ease, color .18s ease, transform .2s cubic-bezier(.2,.8,.2,1), scale .12s ease;
+}
+/* La pressione usa "scale", che si somma alle trasformazioni di ciascun elemento. */
+#app :is(#btn-play, #btn-menu, #btn-fav, #btn-details, #sp-prev, #sp-play, #sp-next, #dc-open, #br-open, .emu-manager-action):active:not(:disabled) { scale: .96; }
+html.reduce-motion #app button { scale: none; }
+@media (prefers-reduced-motion: reduce) {
+  #app button { scale: none; }
+  #ambient-canvas::before, #ambient-canvas::after { animation: none !important; }
+}
+
+/* Col contrasto alto del sistema i fondi spariscono: resta il segno del sistema. */
+@media (forced-colors: active) {
+  #app :is(.focused, :focus-visible), #download-tray :focus-visible { outline-color: Highlight; }
+}

@@ -1,0 +1,144 @@
+/* Management screen only: preserve the home and game carousel layouts. */
+#app #emu-config:not(.hidden) {
+  padding: .5rem 1rem 2rem;
+  scroll-padding-block: 7rem 2rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--c-on-surface-variant) / .4) transparent;
+}
+/* Gli avvisi di download stanno in basso a destra: il comando scelto scorre sopra di loro. */
+body:has(#download-tray .download-card) #app #emu-config:not(.hidden) { padding-bottom: 9.5rem; scroll-padding-bottom: 9.5rem; }
+body:has(#download-tray .download-card + .download-card) #app #emu-config:not(.hidden) { padding-bottom: 17rem; scroll-padding-bottom: 17rem; }
+#app #emu-config .emu-config-header {
+  background: rgb(var(--c-surface-container-low) / .9);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid transparent;
+  border-radius: 22px;
+  padding: 1.2rem 1.4rem;
+}
+#app #emu-config .emu-config-header h2 { font-size: 1.6rem; line-height: 1.25; }
+#app #emu-config-description { margin-top: .4rem; line-height: 1.5; }
+#app #emu-manager-count {
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: .5rem .85rem;
+  background: rgb(var(--c-primary) / .1);
+}
+#app #emu-manager-overview { gap: 1rem; }
+#app #emu-manager-overview > div:first-child h3 {
+  font-size: 1rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+#app #emu-manager-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  align-items: stretch;
+}
+#app #emu-config .emu-manager-card {
+  padding: 1.2rem;
+  gap: .75rem;
+  min-height: 240px;
+  border-radius: 22px;
+  border: 0;
+  background: var(--fy-glass);
+  background-image: var(--fy-glass-sheen);
+  -webkit-backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.15);
+  backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.15);
+  box-shadow: 0 8px 22px rgb(var(--fy-shadow) / calc(.3 * var(--fy-depth)));
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+#app #emu-config .emu-manager-monogram {
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 14px;
+  background: rgb(var(--c-primary) / .1);
+  color: rgb(var(--c-primary));
+  font-weight: 800;
+}
+#app #emu-config .emu-manager-state {
+  background: rgb(var(--c-on-surface) / .07);
+  color: rgb(var(--c-on-surface-variant));
+  padding: .4rem .65rem;
+  font-size: .7rem;
+}
+#app #emu-config .emu-manager-state.ready {
+  background: rgb(var(--c-primary) / .13);
+  color: rgb(var(--c-primary));
+}
+/* Installato, ma manca ancora qualcosa per giocare. */
+#app #emu-config .emu-manager-state.todo { background: rgb(255 184 77 / .16); color: rgb(var(--c-warn)); }
+#app #emu-config .emu-manager-state.todo .emu-state-dot { background: rgb(var(--c-warn)); }
+#app #emu-config .emu-manual-setup-tag { overflow-wrap: anywhere; }
+/* Arrivando dal basso si vedono anche nome e stato, non solo il pulsante. */
+#app #emu-config :is([data-control="bios"], [data-control="main"]) { scroll-margin-top: 13rem; }
+#app #emu-config .emu-manager-card-title { font-size: 1.35rem; line-height: 1.25; font-weight: 800; }
+#app #emu-config .emu-manager-card-subtitle { font-size: .9rem; line-height: 1.4; }
+#app #emu-config .emu-manual-setup-tag {
+  background: transparent;
+  color: rgb(var(--c-on-surface-variant));
+  padding: 0;
+  font-size: .75rem;
+  line-height: 1.4;
+}
+#app #emu-config .emu-manager-card-meta {
+  margin-top: auto;
+  padding-top: .8rem;
+  border-top: 1px solid transparent;
+  font-size: .8rem;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+#app #emu-config .emu-manager-action {
+  margin-top: 0;
+  min-height: 44px;
+  border-radius: 13px;
+  font-weight: 700;
+  font-size: .9rem;
+  background: rgb(var(--c-primary) / .1);
+  color: rgb(var(--c-on-surface));
+}
+#app #emu-config :is(.emu-manager-open, .emu-manager-update) { background: rgb(var(--c-on-surface) / .07); }
+#app #emu-config .emu-core-select {
+  min-height: 44px;
+  background: rgb(var(--c-surface-container-highest));
+  color: rgb(var(--c-on-surface));
+  border-radius: 10px;
+}
+#app #emu-config #emu-helper-card {
+  min-height: 0;
+  padding: .8rem 1.2rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+#app #emu-helper-card #emu-helper-link { border-radius: 12px; background: rgb(var(--c-primary) / .12); }
+#app #emu-helper-card .emu-helper-copy strong { font-size: 1rem; }
+#app #emu-helper-card .emu-helper-copy span:last-child { font-size: .85rem; line-height: 1.4; }
+#app #emu-config .emu-manager-action,
+#app #emu-config .emu-manager-action.install,
+#app #emu-helper-card #emu-helper-link {
+  background-image: none;
+}
+/* Una scheda ha fino a quattro comandi vicini: "Scarica" e' solo tinto. */
+#app #emu-config .emu-manager-action.install {
+  background-color: rgb(var(--c-primary) / .16);
+  color: rgb(var(--c-primary));
+}
+#app #emu-config .emu-manager-action[aria-disabled="true"] { opacity: .7; }
+#app #emu-config .emu-manager-card,
+#app #emu-helper-card {
+  background-color: var(--fy-glass);
+}
+#app #emu-helper-card {
+  background-image: var(--fy-glass-sheen);
+  -webkit-backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.15);
+  backdrop-filter: blur(var(--fy-glass-blur)) saturate(1.15);
+}
+@media (max-width: 640px) {
+  #app #emu-config .emu-config-header { flex-wrap: wrap; padding: 1rem; }
+  #app #emu-config #emu-helper-card { grid-template-columns: minmax(0, 1fr) auto; }
+  #app #emu-helper-link { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #app #emu-config .emu-manager-card { transition: none; }
+}

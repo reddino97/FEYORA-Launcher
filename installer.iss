@@ -3,7 +3,8 @@
 ; Facoltativo: metti MicrosoftEdgeWebview2Setup.exe in redist\ per installare WebView2 se manca.
 
 #define AppName "FEYORA Launcher"
-#define AppVersion "3.0.4"
+#define AppVersion "3.0.49"
+#define AppBuildDate "15122026"
 #define AppExe "FEYORA.exe"
 
 [Setup]
@@ -15,12 +16,19 @@ DefaultDirName={autopf}\FEYORA
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=installer_output
-OutputBaseFilename=FEYORA-Setup-{#AppVersion}
+OutputBaseFilename=FEYORA.Launcher.v{#AppBuildDate}.-ALPHA
 SetupIconFile=static\icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+; Native styling preserves keyboard navigation, DPI scaling and high contrast.
+#if Ver < EncodeVer(6, 6, 0)
+  #error Il tema FEYORA richiede Inno Setup 6.6 o successivo.
+#endif
+WizardStyle=modern dark polar
+WizardSizePercent=110
+WizardSmallImageFile=static\icon.png
+DisableWelcomePage=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; installa per l'utente corrente senza chiedere admin (si puo' scegliere "per tutti" dal dialogo)
@@ -29,6 +37,22 @@ PrivilegesRequiredOverridesAllowed=dialog
 
 [Languages]
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+
+[Messages]
+WelcomeLabel1=Benvenuto in FEYORA
+WelcomeLabel2=La tua libreria. Il tuo spazio di gioco.%n%nQuesta procedura installa FEYORA Launcher sul PC e ti permette di scegliere i collegamenti e l'avvio con Windows.%n%nPremi Avanti per iniziare.
+WizardSelectDir=Scegli dove installare FEYORA
+SelectDirDesc=Puoi mantenere la cartella proposta oppure sceglierne un'altra.
+WizardSelectTasks=Personalizza l'avvio
+SelectTasksDesc=Scegli come accedere a FEYORA.
+SelectTasksLabel2=Imposta i collegamenti e decidi se avviare FEYORA quando accedi a Windows.
+WizardReady=Pronto per installare
+ReadyLabel1=Controlla le tue scelte, poi premi Installa per continuare.
+WizardInstalling=Prepariamo il tuo spazio di gioco
+InstallingLabel=Installazione di FEYORA in corso. Attendi il completamento.
+FinishedHeadingLabel=FEYORA è pronto
+FinishedLabelNoIcons=Installazione completata.%n%nPuoi avviare FEYORA e iniziare a organizzare la tua libreria.
+FinishedLabel=Installazione completata.%n%nTrovi FEYORA nel menu Start e nei collegamenti che hai scelto.
 
 [Tasks]
 Name: "desktopicon"; Description: "Crea un collegamento sul Desktop"; GroupDescription: "Collegamenti:"

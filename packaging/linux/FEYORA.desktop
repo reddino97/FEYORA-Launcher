@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=FEYORA
+Comment=Game launcher
+Exec=FEYORA
+Icon=FEYORA
+Type=Application
+Categories=Game;Utility;
+Terminal=false
+StartupWMClass=gamescope

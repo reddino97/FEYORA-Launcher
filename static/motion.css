@@ -1,0 +1,70 @@
+/* Movimento dell'interfaccia: accompagna motion.js, che aggiunge la classe "motion".
+   "Riduci movimento" e la preferenza di sistema spengono tutto (launcher-fixes.css). */
+
+.motion-layer { position: fixed; z-index: 95; pointer-events: none; }
+.motion-ripple { border: 2px solid rgb(var(--c-primary)); box-shadow: 0 0 20px rgb(var(--c-primary) / .5); }
+.motion-heart { font-size: 26px; color: #ff5c7a; }
+
+/* La linguetta attiva e' un elemento a parte, cosi' puo' scorrere da una voce all'altra.
+   Nelle categorie ha il colore pieno del tema: il testo della voce attiva e' scuro. */
+html.motion :is(#cats-nav .tab, .set-cat) { position: relative; isolation: isolate; }
+html.motion #cats-nav .tab[aria-current],
+html.motion #m-settings #set-cats .set-cat.active { background: none; }
+.motion-pill {
+  position: absolute; inset: 0; z-index: 0;
+  border-radius: inherit;
+  background: rgb(var(--c-primary) / .2);
+}
+#cats-nav .motion-pill { background: var(--fy-action); }
+html.motion #cats-nav .tab[aria-current] { color: rgb(var(--c-on-primary-container)); }
+
+html.motion :is(#cats-nav .tab, .set-cat) > :not(.motion-pill) { position: relative; z-index: 1; }
+
+/* La copertina scelta respira lentamente. */
+html.motion .game-card.sel .art-holder { animation: motion-breathe 9s ease-in-out .5s infinite alternate; }
+@keyframes motion-breathe { to { scale: 1.09; } }
+
+/* Sfondo: deriva lenta su entrambi i livelli, cosi' la dissolvenza non fa scatti. */
+html.motion .backdrop-layer { animation: motion-drift 26s ease-in-out infinite alternate; }
+@keyframes motion-drift { to { scale: 1.09; translate: -1.4% -1.2%; } }
+
+/* Riflesso sul pulsante principale mentre e' selezionato. */
+html.motion :is(#btn-play, #md-play).focused { position: relative; overflow: hidden; }
+html.motion :is(#btn-play, #md-play).focused::after {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 45%; pointer-events: none;
+  background: linear-gradient(105deg, transparent, rgb(255 255 255 / .5), transparent);
+  translate: -120% 0;
+  animation: motion-sheen 2.8s cubic-bezier(.4,0,.2,1) .25s infinite;
+}
+@keyframes motion-sheen { 45%, 100% { translate: 330% 0; } }
+
+/* Finestre: uscita solo visiva, l'input e' gia' tornato alla pagina. */
+html.motion #app .modal-overlay.on > .modal-card { animation: none; }
+#app .modal-overlay.motion-leaving { display: flex; pointer-events: none; }
+
+/* Avvio: non si sa quanto manca, quindi una luce scorre e basta. L'immagine si avvicina piano. */
+html.motion #launch.on #lbar i { animation: motion-loading 1.7s cubic-bezier(.45,.05,.4,1) infinite; }
+html.motion #launch.failed #lbar i { animation: none; }
+@keyframes motion-loading { from { translate: -105% 0; } to { translate: 270% 0; } }
+html.motion #launch.on #launch-bg { animation: motion-approach 24s ease-out both; }
+@keyframes motion-approach { to { transform: scale(1.07); } }
+
+html.motion #card-trophies-bar { transition: width .6s cubic-bezier(.2,.8,.2,1); }
+
+/* Finito l'avvio la schermata iniziale restava solo trasparente, con i bagliori attivi. */
+#boot-screen[hidden] { display: none; }
+
+/* Con un gioco in primo piano gli effetti continui si fermano: non rubano GPU. */
+html:is(.motion-paused, .idle) :is(.backdrop-layer, .art-holder),
+html.motion-paused #ambient-canvas::before,
+html.motion-paused #ambient-canvas::after,
+html.motion-paused :is(#btn-play, #md-play)::after,
+html.motion-paused #sp-eq span { animation-play-state: paused !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop-layer, .art-holder, #app .focused::after, #app #lbar i, #app #launch-bg { animation: none !important; }
+}
+html.reduce-motion #app :is(#lbar i, #launch-bg),
+html.reduce-motion :is(.backdrop-layer, .art-holder)::after,
+html.reduce-motion :is(.backdrop-layer, .art-holder),
+html.reduce-motion #app .focused::after { animation: none !important; }

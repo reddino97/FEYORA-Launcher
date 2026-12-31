@@ -1,0 +1,73 @@
+/* Copertina e sfondo. Lo sfondo in prova riempie la pagina e la copertina sta nella sua tessera:
+   si vede subito come verra'. Sotto, le immagini scorrono in orizzontale. */
+#m-cover { align-items: stretch; justify-content: stretch; padding: 0; }
+.art-page {
+  --edge: clamp(1.5rem, 4vw, 5rem);
+  position: relative; isolation: isolate; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) clamp(8.5rem, 25vh, 17rem) auto; gap: clamp(.8rem, 2.4vh, 1.6rem);
+  padding: clamp(1rem, 3vh, 2rem) 0 0; color: rgb(var(--c-on-surface)); background: rgb(var(--c-surface-container-lowest));
+}
+#ap-bg, #ap-bg i { position: absolute; inset: 0; }
+#ap-bg { z-index: -1; }
+#ap-bg i { background: center 30% / cover no-repeat; opacity: 0; transition: opacity .35s ease; }
+#ap-bg i.on { opacity: 1; }
+#ap-bg::after { content: ''; position: absolute; inset: 0; background:
+  linear-gradient(rgb(var(--c-surface-container-lowest) / .72), transparent 22%),
+  linear-gradient(transparent 38%, rgb(var(--c-surface-container-lowest) / .92) 74%); }
+
+.art-page header { position: relative; display: flex; align-items: center; gap: .6rem; padding: 0 var(--edge); }
+.ap-tabs { display: flex; align-items: center; gap: .5rem; margin-right: auto; }
+.art-page .pad-key { width: 1.6rem; height: 1.6rem; }
+.ap-tabs kbd { font-size: .95rem; }
+.ap-tab, .ap-btn { display: inline-flex; align-items: center; gap: .55rem; min-height: 3rem; padding: 0 1.2rem; border-radius: 99px; white-space: nowrap; cursor: pointer; color: rgb(var(--c-on-surface)); font: 700 1rem/1 Sora, sans-serif; }
+.ap-tab { padding: 0 1.5rem; }
+.ap-tab, .ap-btn { background: rgb(var(--c-surface-container) / .86); }
+.ap-btn { font: 650 .95rem/1 Manrope, sans-serif; }
+.ap-btn[hidden], .ap-row[hidden] { display: none; }
+.ap-btn .material-symbols-outlined { color: rgb(var(--c-primary)); font-size: 1.35rem; }
+.ap-tab[aria-selected="true"] { color: rgb(var(--c-on-primary-container)); background: rgb(var(--c-primary-container)); }
+.ap-row { position: absolute; z-index: 3; top: calc(100% + .6rem); right: var(--edge); display: flex; gap: .5rem; width: min(46rem, 100% - 2 * var(--edge)); }
+.ap-row input { flex: 1; min-width: 0; height: 3rem; box-sizing: border-box; padding: 0 1.3rem; border: 0; border-radius: 99px; color: rgb(var(--c-on-surface)); background: rgb(var(--c-surface-container-high)); font: 500 1rem/1 Manrope, sans-serif; }
+
+.ap-stage { display: flex; align-items: flex-end; gap: clamp(1.25rem, 2.4vw, 2.5rem); min-height: 0; padding: 0 var(--edge); }
+#ap-tile { position: relative; flex: none; height: min(100%, 25rem); aspect-ratio: var(--launcher-tile-art-ratio); }
+html:not(.tile-layout-portrait) #ap-tile { height: min(100%, 17rem); }
+#ap-art { position: absolute; inset: 0; overflow: hidden; border-radius: 1.6rem; background: rgb(var(--c-surface-container)); }
+#ap-art > img { width: 100%; height: 100%; max-width: none; object-fit: cover; }
+#ap-tile[data-axis] #ap-art { outline: var(--focus-width) solid rgb(var(--c-focus)); outline-offset: var(--focus-gap); }
+#m-cover:has(#ap-tile[data-axis]) .ap-card { opacity: .45; outline: none; }
+.ap-move { position: absolute; left: 50%; display: none; place-items: center; width: 3rem; height: 3rem; margin: -1.5rem; border-radius: 50%; cursor: pointer; color: rgb(var(--c-on-primary-container)); background: rgb(var(--c-primary-container)); }
+.ap-move .material-symbols-outlined { font-size: 2.2rem; }
+.ap-move[data-step="-1"] { top: 0; }
+.ap-move[data-step="1"] { top: 100%; }
+#ap-tile[data-axis] .ap-move { display: grid; }
+#ap-tile[data-axis="x"] .ap-move { top: 50%; rotate: -90deg; }
+#ap-tile[data-axis="x"] .ap-move[data-step="-1"] { left: 0; }
+#ap-tile[data-axis="x"] .ap-move[data-step="1"] { left: 100%; }
+.ap-text { min-width: 0; padding-bottom: .4rem; }
+#ap-title { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: rgb(var(--c-on-surface)); font: 800 clamp(1.6rem, 4.6vh, 3rem)/1.15 Sora, sans-serif; letter-spacing: -.02em; }
+#ap-info { min-height: 1.6rem; margin: .4rem 0 0; color: rgb(var(--c-on-surface)); font: 600 1.05rem/1.6rem Manrope, sans-serif; font-variant-numeric: tabular-nums; }
+#ap-info span { display: block; color: rgb(var(--c-error)); }
+
+#ap-rail { display: flex; gap: 1rem; padding: .5rem var(--edge); margin: -.5rem 0; scroll-padding-inline: 20vw; overflow: auto hidden; scrollbar-width: none; }
+#ap-rail::-webkit-scrollbar { display: none; }
+#ap-rail p { margin: auto 0; color: rgb(var(--c-on-surface-variant)); font: 600 1.05rem/1.5 Manrope, sans-serif; }
+.ap-card { position: relative; flex: none; height: 100%; aspect-ratio: 3 / 4; padding: 0; overflow: hidden; border: 0; border-radius: 1.1rem; cursor: pointer; background: rgb(var(--c-surface-container)); }
+[data-mode="background"] .ap-card { aspect-ratio: 16 / 9; }
+.ap-card.broken { display: none; }
+.ap-card img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; }
+.ap-card .material-symbols-outlined { position: absolute; top: .6rem; right: .6rem; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; color: rgb(var(--c-on-primary-container)); background: rgb(var(--c-primary-container)); font-size: 1.4rem; }
+
+.ap-more { display: grid; place-content: center; justify-items: center; gap: .7rem; padding: 0 1rem; color: rgb(var(--c-on-surface)); background: rgb(var(--c-surface-container) / .9); font: 700 1.05rem/1.3 Sora, sans-serif; }
+.ap-card.ap-more .material-symbols-outlined { position: static; width: auto; height: auto; color: rgb(var(--c-primary)); background: none; font-size: 2.6rem; }
+#ap-rail p { max-width: 34rem; }
+
+/* Google Immagini: la sua pagina e' una vista a parte, posata qui sopra; restano i tasti. */
+#ap-pane { position: absolute; z-index: 4; inset: 0; display: grid; place-items: center; margin: 0; background: rgb(var(--c-surface-container-lowest)); font: 700 1.3rem/1.4 Sora, sans-serif; }
+#ap-pane[hidden] { display: none; }
+#ap-note { position: relative; z-index: 5; display: flex; align-items: center; min-height: var(--hints-height); box-sizing: border-box; padding: 0 var(--edge); color: rgb(var(--c-error)); font: 700 .92rem/1.3 Manrope, sans-serif; }
+
+html.reduce-motion #ap-bg i { transition: none; }
+@media (prefers-reduced-motion: reduce) { #ap-bg i { transition: none; } }
+@media (max-width: 1100px) { .ap-btn > .material-symbols-outlined + span { display: none; } }
+@media (max-width: 760px) { .art-page header { flex-wrap: wrap; } .ap-tabs { flex-basis: 100%; } }
