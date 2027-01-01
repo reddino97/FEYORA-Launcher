@@ -4,6 +4,8 @@
   <h1>FEYORA</h1>
   <p><strong>Un Vibe-coded Game Launcher per Linux e Windows.</strong></p>
   <p>I tuoi giochi, gli emulatori e le tue app in un'unica interfaccia pensata per il controller.</p>
+  <a href="https://youtu.be/tjLE8nGv_2c"><img src="docs/video.jpg" alt="Guarda il video di presentazione di FEYORA su YouTube" width="640"></a>
+  <p>▶ <a href="https://youtu.be/tjLE8nGv_2c"><strong>Guarda il video di presentazione</strong></a><br><em>Shot on CachyOS</em></p>
 </div>
 
 ## Cos'è FEYORA?
