@@ -268,7 +268,7 @@ html.reduce-motion :is(#ambient-canvas::before, #ambient-canvas::after) { animat
 #hero-size-pill { color: rgb(var(--c-on-surface)); }
 
 #actions-strip { gap: .75rem; }
-:is(#btn-play, #md-play, #dc-main, .emu-folder-button.primary) {
+:is(#btn-play, #dc-main, .emu-folder-button.primary) {
   border-radius: var(--fy-control-radius);
   background: var(--fy-action);
   color: rgb(var(--c-on-primary-container));

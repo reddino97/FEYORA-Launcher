@@ -8,43 +8,35 @@ body:has(#emu-config:not(.hidden)) #home-content { display: none; }
 .bar-btn.round { justify-content: center; width: 3rem; padding: 0; }
 .bar-btn .material-symbols-outlined { color: rgb(var(--c-primary)); font-size: 1.4rem; }
 
-/* Ogni console ha la sua tinta: si vede finche' non ci sono immagini dei suoi giochi. */
-[data-console] { --tint: 120 130 150; }
-[data-console="ps1"] { --tint: 122 128 148; }
-[data-console="ps2"] { --tint: 44 84 190; }
-[data-console="ps3"] { --tint: 92 74 120; }
-[data-console="psp"] { --tint: 64 112 138; }
-[data-console="gamecube"] { --tint: 98 78 178; }
-[data-console="wii"] { --tint: 56 152 196; }
-[data-console="wiiu"] { --tint: 24 130 160; }
-[data-console="3ds"] { --tint: 196 58 74; }
-[data-console="switch"] { --tint: 214 50 54; }
-[data-console="retroarch"] { --tint: 74 138 92; }
-#emu-hero { background: linear-gradient(115deg, rgb(var(--c-surface-container-low)) 20%, rgb(var(--tint) / .55)); }
-#emu-hero #eh-bg::before {
-  content: attr(data-label); position: absolute; right: 33%; top: 6%; white-space: nowrap;
-  color: rgb(var(--c-on-surface) / .1); font: 800 clamp(3.5rem, 13vh, 8.5rem)/1 Sora, sans-serif; letter-spacing: -.05em;
-}
-#emu-hero:has(#eh-bg i.on) #eh-bg::before { content: none; }
+/* Le copertine le disegna tools/gen_emulators.py: qui l'apparecchio sta fra il testo e i comandi. */
+#eh-device { position: absolute; z-index: -1; inset: 0 33% 0 42%; pointer-events: none; }
+#eh-device img { position: absolute; top: 6%; left: 0; width: 100%; height: 88%; object-fit: contain; object-position: right center; animation: eh-device .5s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes eh-device { from { opacity: 0; transform: translate3d(28px, 0, 0); } }
+html.reduce-motion #eh-device img { animation: none; }
 #eh-tags .todo { color: rgb(var(--c-surface-container-lowest)); background: rgb(var(--c-warn)); }
 #eh-tags .ready { color: rgb(var(--c-on-primary-container)); background: rgb(var(--c-primary-container)); }
 /* Il percorso di una cartella si legge dalla fine, dove dice qualcosa. */
-#eh-note { height: auto; max-height: 3rem; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+#eh-note { max-width: 25rem; height: auto; max-height: 3rem; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 #emu-hero .sh-offers { grid-template-rows: auto; grid-auto-rows: minmax(0, 4.2rem); }
 #emu-hero .offer[aria-disabled="true"] { opacity: .65; }
 #emu-hero .offer.next { color: rgb(var(--c-on-primary-container)); background: rgb(var(--c-primary-container)); }
 #emu-hero .offer.next :is(.material-symbols-outlined, small) { color: inherit; }
 #emu-hero .offer small { overflow: hidden; text-overflow: ellipsis; color: rgb(var(--c-on-surface-variant)); }
 
-.emu-console .sk-art { background: linear-gradient(140deg, rgb(var(--tint) / .85), rgb(var(--tint) / .28)), rgb(var(--c-surface-container-lowest)); }
-.emu-console .sk-art b { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font: 800 2.1rem/1 Sora, sans-serif; letter-spacing: -.03em; text-shadow: 0 2px 12px rgb(0 0 0 / .35); }
-.emu-console .sk-art img + b { place-items: end start; padding: .7rem .9rem; font-size: 1.2rem; text-shadow: 0 1px 8px rgb(0 0 0 / .8); background: linear-gradient(transparent 45%, rgb(0 0 0 / .6)); }
-.emu-console.missing .sk-art { filter: saturate(.45) brightness(.8); }
+.emu-console .sk-art { background: center / cover; }
+.emu-console .sk-art img { inset: 5% 0 auto; height: 84%; object-fit: contain; transition: transform .25s ease; }
+.emu-console.focused .sk-art img { transform: scale(1.06); }
+html.reduce-motion .emu-console .sk-art img { transition: none; }
+.emu-console .sk-art b { position: absolute; inset: auto 0 0; padding: 1.4rem .9rem .55rem; color: #fff; font: 800 1.15rem/1.1 Sora, sans-serif; letter-spacing: -.02em; text-shadow: 0 1px 8px rgb(0 0 0 / .8); background: linear-gradient(transparent, rgb(0 0 0 / .62)); }
+.emu-console.missing .sk-art { filter: saturate(.55) brightness(.78); }
+.emu-console.missing:is(.focused, .chosen) .sk-art { filter: none; }
 .emu-console .sk-price b { font-size: .95rem; }
 .emu-console.todo .sk-price b { color: rgb(var(--c-warn)); }
 .emu-console.missing .sk-price b { color: rgb(var(--c-on-surface-variant)); }
 
+@media (prefers-reduced-motion: reduce) { #eh-device img, .emu-console .sk-art img { animation: none; transition: none; } }
 @media (max-width: 760px) {
+  #eh-device { display: none; }
   #emu-hero .sh-offers { grid-auto-rows: 2.7rem; }
   #emu-helper-link span:last-child { display: none; }
 }

@@ -29,8 +29,8 @@ html.motion .backdrop-layer { animation: motion-drift 26s ease-in-out infinite a
 @keyframes motion-drift { to { scale: 1.09; translate: -1.4% -1.2%; } }
 
 /* Riflesso sul pulsante principale mentre e' selezionato. */
-html.motion :is(#btn-play, #md-play).focused { position: relative; overflow: hidden; }
-html.motion :is(#btn-play, #md-play).focused::after {
+html.motion #btn-play.focused { position: relative; overflow: hidden; }
+html.motion #btn-play.focused::after {
   content: ""; position: absolute; inset: 0 auto 0 0; width: 45%; pointer-events: none;
   background: linear-gradient(105deg, transparent, rgb(255 255 255 / .5), transparent);
   translate: -120% 0;
@@ -58,7 +58,7 @@ html.motion #card-trophies-bar { transition: width .6s cubic-bezier(.2,.8,.2,1);
 html:is(.motion-paused, .idle) :is(.backdrop-layer, .art-holder),
 html.motion-paused #ambient-canvas::before,
 html.motion-paused #ambient-canvas::after,
-html.motion-paused :is(#btn-play, #md-play)::after,
+html.motion-paused #btn-play::after,
 html.motion-paused #sp-eq span { animation-play-state: paused !important; }
 
 @media (prefers-reduced-motion: reduce) {

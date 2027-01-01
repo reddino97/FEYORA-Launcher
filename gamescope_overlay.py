@@ -45,13 +45,14 @@ BATTERY_WARNINGS = (10, 20)     # sotto queste percentuali si avvisa, una volta 
 CALLED_SECONDS = 45     # dopo un avviso il pannello si apre sulla sezione che nomina
 COMBO_SECONDS = 5       # quanto si puo' tenere premuto Guida prima di X
 MOVE_SECONDS = 10       # entro cui ripremere Discord per spostare qui la chiamata
+STARTED_SECONDS = 15    # un lettore appena avviato non si avvia di nuovo
 SHARP_SECONDS = 3       # senza sfocatura, che spegne i filtri, per vedere quello appena scelto
 WPA_LENGTH = 8          # la password Wi-Fi piu' corta ammessa
 OSD_SECONDS = 0.5       # ogni quanto si aggiornano i numeri del contatore
 # Verso sinistra o in alto il suono scende, restando nella stessa scala (semitoni).
 LOWER = {"move": -2, "tab": -3, "step": -3}
 # Azioni che richiedono una seconda pressione.
-CONFIRMED = ("close_game", "power_off", "reboot", "reboot_eac")
+CONFIRMED = ("close_game", "power_off", "reboot", "reboot_eac", "reboot_gnome")
 # Queste la richiedono solo se chiudono qualcosa: un gioco o una chiamata.
 CONFIRMED_IN_GAME = ("gamemode", "to_desktop")
 # Messaggi che restano finche' il computer o la sessione non si chiudono.
@@ -197,6 +198,8 @@ class _OverlayHost(_GamescopeHudHost):
         self._waiting: threading.Thread | None = None
         self.launch = LaunchWatch(system, self._game_started, self._client_waiting)
         self.quiet = QuietStart(system)
+        self.music = QuietStart(system, music=True)
+        self._started = ("", 0.0)       # ultimo lettore avviato, e quando
         self._osd_at = self._watched_at = 0.0
         self._battery_at = -BATTERY_SECONDS
         self._warned: dict[str, int] = {}       # controller -> ultima soglia gia' detta
@@ -722,21 +725,23 @@ class _OverlayHost(_GamescopeHudHost):
         try:
             if not player:
                 raise OverlayError("no_player_app")
-            self._show_player(player)
+            text = self._start_player(player)
+            self.overlay_state.toast(Toast("music_note", player["name"], text))
         except OverlayError as exc:
-            logging.warning("Lettore non mostrato: %s", exc)
+            logging.warning("Lettore non aperto: %s", exc)
             self.overlay_state.toast(Toast("music_note", self.labels["music"], self.labels.get(
                 str(exc), self.labels["failed"])))
 
-    def _show_player(self, player: dict) -> None:
-        """Il lettore davanti, dentro FEYORA; se era sul desktop lo si riapre qui."""
-        self._greeted.clear()
-        self._close_from_worker()
-        self.overlay_state.toast(Toast("music_note", player["name"], self.labels["player_moving"]
-                                       .format(player["name"])))
-        if self.system.show_player(player.get("key") or player["id"]):
-            self.overlay_state.toast(None)
-            self._follow_front()
+    def _start_player(self, player: dict) -> str:
+        """Apre il lettore dietro a cio' che si sta usando; restituisce che cosa dire."""
+        key, now = player.get("key") or player["id"], time.monotonic()
+        if self._started[0] == key and now - self._started[1] < STARTED_SECONDS:
+            return self.labels["player_behind"]     # premuto ancora: sta gia' arrivando
+        place = self.system.start_player(key)
+        if not place:
+            self._started = (key, now)
+            self.music.begin()
+        return self.labels[f"player_{place or 'behind'}"]
 
     def _from_launcher(self, launch: bool) -> None:
         try:
@@ -799,6 +804,7 @@ class _OverlayHost(_GamescopeHudHost):
         self.worker.submit(self.launch.begin, app)
         if app:         # forse e' proprio quel client, stavolta da usare
             self.worker.submit(self.quiet.stop)
+            self.worker.submit(self.music.stop)
 
     def forget_launch(self) -> None:
         """FEYORA apre un client perche' lo si usi: non va tenuto dietro."""
@@ -824,7 +830,7 @@ class _OverlayHost(_GamescopeHudHost):
             keys=(("PS" if self.overlay_state.playstation else "GUIDE", self.labels["windows"]),)))
 
     def _pause(self) -> float:
-        if self.launch.active or self.quiet.active:
+        if self.launch.active or self.quiet.active or self.music.active:
             return TICK_SECONDS
         return OSD_SECONDS if self.system.osd_level != "off" else 1
 
@@ -836,7 +842,8 @@ class _OverlayHost(_GamescopeHudHost):
             self.system.blur(wanted)
 
     def _tick(self) -> None:
-        if self.launch.active or self.quiet.active:
+        if self.launch.active or self.quiet.active or self.music.active:
+            self.music.tick()
             (self.launch if self.launch.active else self.quiet).tick()
             if time.monotonic() - self._osd_at < OSD_SECONDS:
                 return
@@ -913,6 +920,9 @@ class _OverlayHost(_GamescopeHudHost):
             elif action in ("power_off", "reboot"):
                 self._notify(labels["going_down" if action == "power_off" else "restarting"], 30)
                 system.power(action)
+            elif action == "reboot_gnome":
+                self._notify(labels["restarting"], 30)
+                system.reboot_gnome()
             elif action == "reboot_eac":
                 self._wait_for(system.reboot_eac, labels["eac_password"], "restarting")
             elif action == "gamemode":
@@ -932,6 +942,7 @@ class _OverlayHost(_GamescopeHudHost):
                 system.change_volume(action.removeprefix("volume_"))
                 self._play("step", action == "volume_up")   # gia' al nuovo volume
             elif kind == "window":
+                self.music.stop()       # forse si vuole proprio il lettore
                 system.show_window(int(target))
                 self.launch.chosen()
                 self.quiet.stop()
@@ -962,14 +973,14 @@ class _OverlayHost(_GamescopeHudHost):
             elif kind == "app":
                 self._change_app_volume(target, detail)
             elif action == "open_player":
-                self._show_player(self.data["favourite"])
+                self._notify(self._start_player(self.data["favourite"]), 6)
             elif kind == "player":
                 known = [*(self.data.get("players") or ()), *(
                     {**item, "key": item["id"]} for item in self.data.get("player_apps") or ())]
                 chosen = next(item for item in known if item["key"] == target)
                 system.players.choose(target)
                 if not system.players.find(target):
-                    self._show_player(chosen)
+                    self._notify(self._start_player(chosen), 6)
             elif action in ("previous", "play", "next"):
                 system.players.control({"previous": "Previous", "play": "PlayPause",
                                       "next": "Next"}[action])

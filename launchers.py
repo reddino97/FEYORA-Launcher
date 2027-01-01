@@ -141,8 +141,9 @@ def _steam_drivers():
     return wanted
 
 
-def _install_package(key, name):
-    packages = [name] + (_steam_drivers() if key == "steam" else [])
+def _install_packages(names):
+    """{client: pacchetto}, tutti insieme: la password si scrive una volta sola."""
+    packages = [*names.values(), *(_steam_drivers() if "steam" in names else [])]
     download_progress.report("installing")
     # Nessun limite di tempo: aspetta la password, e pacman non va mai interrotto a meta'.
     try:
@@ -382,7 +383,7 @@ def install(key):
             name = _offered(key)
             if not name:
                 return CLIENTS[key].page
-            _install_package(key, name)
+            _install_packages({key: name})
         host._programs.clear()
         if not program(key):
             raise LauncherError("failed")
@@ -391,6 +392,25 @@ def install(key):
     except OSError as exc:
         logging.exception("Installazione di %s", key)
         raise LauncherError("failed") from exc
+    finally:
+        _lock.release()
+
+
+def install_all(keys):
+    """Steam ed Epic insieme, dal gestore dei pacchetti. Quelli gia' presenti si saltano."""
+    if not set(keys) <= {"steam", "epic"}:
+        raise LauncherError("failed")
+    if not _lock.acquire(blocking=False):
+        raise LauncherError("busy")
+    try:
+        names = {key: _offered(key) for key in keys if not program(key)}
+        if not all(names.values()):
+            raise LauncherError("failed")
+        if names:
+            _install_packages(names)
+            host._programs.clear()
+        if not all(map(program, keys)):
+            raise LauncherError("failed")
     finally:
         _lock.release()
 

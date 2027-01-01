@@ -268,7 +268,8 @@ class ProtonTests(unittest.TestCase):
         self.add("GE-Proton11-18")
         self.add("GE-Proton11-20")
         with patch.object(launch_options, "client_running", return_value=True), \
-             patch.object(launch_options, "_close_steam") as close:
+             patch.object(launch_options, "_close_steam",
+                          side_effect=launch_options.OptionsError("closed_only")) as close:
             with self.assertRaises(launch_options.OptionsError):
                 proton.move(self.steam, "GE-Proton11-18")
             close.assert_not_called()

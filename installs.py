@@ -228,6 +228,7 @@ def _work() -> None:
                 time.sleep(10)
                 continue
             reason = str(exc)
+            logging.warning("Installazione da Steam non avviata: %s", reason)
         except (OSError, ValueError, StopIteration):
             logging.exception("Installazione da Steam non avviata")
             reason = "failed"
@@ -241,10 +242,9 @@ def _work() -> None:
 
 def _install(waiting: dict[str, dict]) -> None:
     global _steam_started
-    running = launch_options.client_running("steam")
-    if running:
-        time.sleep(max(0, _steam_started + SETTLE - time.monotonic()) if _steam_started else 0)
-        launch_options.need_closed("steam", True)
+    if _steam_started and launch_options.client_running("steam"):
+        time.sleep(max(0, _steam_started + SETTLE - time.monotonic()))
+    launch_options.need_closed("steam", True)
     try:
         steam, libraries = scanner.get_steam_libraries()
         known = {os.path.realpath(os.path.dirname(library)) for library in libraries}

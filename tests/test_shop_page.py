@@ -13,7 +13,8 @@ class AddressTests(unittest.TestCase):
     def test_shop_windows_open(self):
         for url in ("https://store.steampowered.com/app/620/Portal_2/", "https://store.steampowered.com/agecheck/app/1091500/",
                     "https://store.epicgames.com/it/p/alan-wake-2", "https://www.xbox.com/it-IT/games/store/x/9NBLGGH2JHXJ",
-                    "https://www.microsoft.com/it-it/p/x/9NBLGGH2JHXJ"):
+                    "https://www.microsoft.com/it-it/p/x/9NBLGGH2JHXJ",
+                    "https://www.instant-gaming.com/it/ricerca/?q=portal"):
             self.assertTrue(shop_page.allowed(url), url)
 
     def test_sign_in_cart_and_payment_never_open(self):
@@ -21,7 +22,8 @@ class AddressTests(unittest.TestCase):
                     "https://store.steampowered.com/join/", "https://checkout.steampowered.com/checkout/",
                     "https://login.steampowered.com/jwt", "https://www.epicgames.com/id/login",
                     "https://www.epicgames.com/store/purchase?offers=1", "https://store.epicgames.com/it/cart",
-                    "https://www.xbox.com/it-IT/auth/msa?action=logIn", "https://login.live.com/oauth20_authorize.srf"):
+                    "https://www.xbox.com/it-IT/auth/msa?action=logIn", "https://login.live.com/oauth20_authorize.srf",
+                    "https://www.instant-gaming.com/it/cart/", "https://www.instant-gaming.com/it/user/login"):
             self.assertFalse(shop_page.allowed(url), url)
             self.assertTrue(shop_page.private(url), url)
 
@@ -121,6 +123,8 @@ class BuyTests(unittest.TestCase):
         with patch.object(server.scanner, "_detect_steam_exe", return_value="/usr/bin/steam"):
             self.assertEqual(server._buy_uri("steam", steam), "steam://store/620")
             self.assertEqual(server._buy_uri("epic", epic), epic)
+            instant = "https://www.instant-gaming.com/it/ricerca/?q=portal"
+            self.assertEqual(server._buy_uri("instant", instant), instant)
             for shop, url in (("epic", steam), ("steam", "http://store.steampowered.com/app/620"), ("gog", epic),
                               ("steam", "https://store.steampowered.com@evil.it/app/620"), ("steam", None)):
                 self.assertIsNone(server._buy_uri(shop, url), (shop, url))

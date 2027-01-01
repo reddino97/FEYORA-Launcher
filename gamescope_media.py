@@ -287,8 +287,6 @@ class MediaPlayers:
         base = bus.removeprefix(MPRIS + ".").split(".")[0]
         player = {"bus": bus, "name": str(identity.get("Identity") or base.capitalize()),
                   "entry": str(identity.get("DesktopEntry") or base),
-                  "can_raise": bool(identity.get("CanRaise")),
-                  "can_quit": bool(identity.get("CanQuit")),
                   "playing": values.get("PlaybackStatus") == "Playing",
                   "title": str(metadata.get("xesam:title") or ""),
                   "artist": ", ".join(map(str, metadata.get("xesam:artist") or [])),
@@ -335,32 +333,8 @@ class MediaPlayers:
         """Vero se e' aperto fuori da FEYORA, dove il controller non arriva."""
         return not session.legacy() and host.has_environment(_process(player["bus"]), "FEYORA_GAMESCOPE_SESSION=1") is False
 
-    @staticmethod
-    def raise_window(player: dict) -> None:
-        if player["can_raise"]:
-            _bus_call(player["bus"], MPRIS_PATH, MPRIS, "Raise")
-
-    def leave_desktop(self, player: dict, seconds: float = 8) -> None:
-        """Chiude il lettore aperto sul desktop: ne resta aperto uno solo per volta."""
-        try:
-            process = host.psutil.Process(_process(player["bus"]))
-            if player["can_quit"]:
-                _bus_call(player["bus"], MPRIS_PATH, MPRIS, "Quit")
-            else:
-                process.terminate()
-            # Finche' il processo vive, riaprirlo mostrerebbe ancora quello del desktop.
-            deadline, insist = time.monotonic() + seconds, time.monotonic() + seconds / 2
-            while host.psutil.Process(process.pid).name():
-                if time.monotonic() >= deadline:
-                    raise OverlayError("failed")
-                if time.monotonic() >= insist:
-                    process.terminate()
-                time.sleep(0.2)
-        except host.psutil.Error:
-            pass        # si e' chiuso
-
     def launch(self, key: str) -> None:
-        """Lo apre nel Gamescope di FEYORA, dove si usa anche col controller."""
+        """Lo apre nel Gamescope di FEYORA; a tenerlo dietro pensa QuietStart."""
         if not any(item["id"] == key for item in self.installed()):
             raise OverlayError("no_player_app")
         try:

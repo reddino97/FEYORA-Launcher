@@ -79,6 +79,16 @@ class WhereServicesRunTests(unittest.TestCase):
 class AdministratorCommandTests(unittest.TestCase):
     """PolkitAgent.run: l'agente si presenta prima che il comando parta."""
 
+    def test_the_flatpak_answers_for_every_program_only_without_gnome(self):
+        for alone, calls in (("0", 0), ("1", 1)):
+            agent, bus = services.PolkitAgent.__new__(services.PolkitAgent), MagicMock()
+            with patch.object(services.host, "SANDBOXED", True), patch.dict(os.environ, {
+                    "FEYORA_GAMEMODE": "1", "FEYORA_GAMEMODE_ALONE": alone, "FEYORA_LEGACY": "",
+                    "XDG_SESSION_ID": "7"}):
+                agent._register(bus, None, ":1.5")
+            self.assertEqual(bus.call.call_count, calls)
+        self.assertEqual(bus.call.call_args.args[4].unpack()[0][1], {"session-id": "7"})
+
     def run_command(self, *command, timeout=5, refuse=False):
         from gi.repository import GLib
         agent, calls = services.PolkitAgent.__new__(services.PolkitAgent), []

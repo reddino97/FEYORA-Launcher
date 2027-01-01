@@ -66,7 +66,7 @@ APPS = [{"id": "decibels.desktop", "name": "Decibels"},
 
 def player(name, key, playing=False, **values):
     return {"bus": f"org.mpris.MediaPlayer2.{key}", "name": name, "key": key, "playing": playing,
-            "dedicated": True, "can_raise": True, "title": "Brano", "artist": "Artista",
+            "dedicated": True, "title": "Brano", "artist": "Artista",
             "art": "", "position": 10.0, "length": 100.0, **values}
 
 
@@ -84,6 +84,7 @@ def fake_system():
     system.microphone.return_value = (100, False)
     system.players.installed.return_value = APPS
     system.players.open_players.return_value = []
+    system.start_player.return_value = ""
     system.players.current.side_effect = lambda players: players[0] if players else None
     system.players.favourite.return_value = APPS[1]
     system.pictures.get.return_value = None
@@ -98,6 +99,7 @@ def fake_system():
     system.is_remembered.return_value = False
     system.eac_state.return_value = "ready"
     system.game_mode.return_value = "available"
+    system.boots.return_value = False
     system.discord_place.return_value = "here"
     system.network.status.return_value = CABLE
     system.network.networks.return_value = NETWORKS
@@ -256,7 +258,7 @@ class OverlayHostTests(unittest.TestCase):
             ("music", "previous"): ("players.control", "Previous"),
             ("music", "play"): ("players.control", "PlayPause"),
             ("music", "next"): ("players.control", "Next"),
-            ("music", "open_player"): ("show_player", "spotify.desktop"),
+            ("music", "open_player"): ("start_player", "spotify.desktop"),
             ("internet", "wifi_power"): ("network.set_wifi", False),
             ("performance", "osd_level"): ("next_osd", "level"),
             ("performance", "osd_position"): ("next_osd", "position"),
@@ -612,12 +614,24 @@ class OverlayHostTests(unittest.TestCase):
         self.press("x")                     # senza Guida X resta del gioco
         self.assertIsNone(self.host._typing)
 
-    def test_music_player_opens_here_with_the_mouse_on(self):
-        self.system.show_player.return_value = True
-        self.system.player_in_front.return_value = True
+    def test_music_player_opens_behind_and_says_where_it_is(self):
+        toast = self.state.window.show_toast
+        self.system.start_player.return_value = ""
         self.host.open_player()
-        self.system.show_player.assert_called_once_with("spotify.desktop")
-        self.mouse.set_active.assert_called_with(True)
+        self.assertTrue(self.host.music.active)
+        self.assertEqual(toast.call_args.args[0].text,
+                         "Si apre in sottofondo: lo trovi in Finestre")
+        self.host.open_player()                 # premuto due volte: non lo avvia ancora
+        self.system.start_player.assert_called_once_with("spotify.desktop")
+        self.mouse.set_active.assert_not_called()
+        self.host.music.stop()
+        for place, text in (("here", "È già aperto: lo trovi in Finestre"),
+                            ("desktop", "È già aperto sul desktop: comandalo da qui")):
+            self.host._started = ("", 0.0)
+            self.system.start_player.return_value = place
+            self.host.open_player()
+            self.assertEqual(toast.call_args.args[0].text, text)
+            self.assertFalse(self.host.music.active)
         self.system.players.favourite.return_value = None
         self.host.open_player()
         self.assertEqual(self.state.window.show_toast.call_args.args[0].text,
@@ -724,6 +738,18 @@ class OverlayHostTests(unittest.TestCase):
         self.host._waiting.join(5)
         self.system.reboot_eac.assert_called_once_with()
         self.assertEqual(self.state.view.message, "Riavvio con EAC annullato")
+
+    def test_restart_in_gnome_is_offered_only_if_the_computer_starts_in_feyora(self):
+        self.system.boots.return_value = False
+        self.open("system")
+        self.assertNotIn("reboot_gnome", [tile.action for tile in self.state.view.tiles])
+        self.press("b")
+        self.system.boots.return_value = True
+        self.open("system", "reboot_gnome")
+        self.press("a")
+        self.system.reboot_gnome.assert_not_called()    # chiede conferma
+        self.press("a")
+        self.system.reboot_gnome.assert_called_once_with()
 
     def test_game_mode_is_entered_from_the_desktop(self):
         self.system.game.return_value = None
@@ -865,8 +891,8 @@ class OverlayHostTests(unittest.TestCase):
         self.assertEqual(self.state.view.message, "")
         self.press("a", "up", "a")
         self.system.players.choose.assert_called_with("decibels.desktop")
-        self.system.show_player.assert_called_once_with("decibels.desktop")
-        self.assertFalse(self.host.visible)     # il lettore si apre qui, davanti
+        self.system.start_player.assert_called_once_with("decibels.desktop")
+        self.assertTrue(self.host.visible)      # si apre dietro: il pannello resta
 
     def test_counter_is_updated_only_while_it_is_on(self):
         self.host._tick()

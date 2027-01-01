@@ -3,6 +3,7 @@ import io
 import ipaddress
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import requests
 from PIL import Image
 
 import gamescope_discord
+import helper_devices
 import helper_firewall
 import helper_page
 import server
@@ -78,6 +80,23 @@ class PageTests(unittest.TestCase):
             self.assertNotIn("Windows", page(accounts={"steam": "none", "epic": "none", "xbox": state}))
 
 
+class LinkTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "serve Node")
+    def test_the_phone_computes_the_same_answer(self):
+        pairs = [("k" * size, "n" * (size * 3 % 130)) for size in (1, 43, 63, 64, 65, 200)] + [("è", "日本")]
+        program = ("const location={hash:''},localStorage={getItem:()=>''};" + helper_page.LINK
+                   + f"console.log(JSON.stringify({json.dumps(pairs)}.map(([k,n])=>Link.hmac(k,n))))")
+        done = subprocess.run(["node", "-e", program], capture_output=True, text=True, timeout=30, check=True)
+        self.assertEqual(json.loads(done.stdout), [helper_devices.proof(*pair) for pair in pairs])
+
+    def test_the_qr_window_shows_no_address(self):
+        static = os.path.join(os.path.dirname(helper_page.__file__), "static")
+        with open(os.path.join(static, "index.html"), encoding="utf-8") as file:
+            self.assertNotIn("steam-setup-link", file.read())
+        with open(os.path.join(static, "app.js"), encoding="utf-8") as file:
+            self.assertNotIn("data.url", file.read())
+
+
 class SessionTests(unittest.TestCase):
     """Una sessione vera, sul solo computer locale."""
 
@@ -91,11 +110,19 @@ class SessionTests(unittest.TestCase):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for target, name, value in ((helper_devices.paths, "DATA_DIR", folder.name),):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        helper_devices.withdraw()
+        self.addCleanup(server._helper_close)
         self.addCleanup(server._steam_pair_stop)
 
     def start(self, **payload):
         answer = server.steam_setup_start(payload)
-        self.base, _separator, self.token = answer["url"].replace("/connect/", "|").partition("|")
+        self.base, _separator, self.token = answer["url"].partition("#")[0].replace("/connect/", "|").partition("|")
         return answer
 
     def post(self, path, body=None):
@@ -115,12 +142,89 @@ class SessionTests(unittest.TestCase):
         deadline = time.time() + 5
         while server.steam_setup_status()["status"] != "stopped" and time.time() < deadline:
             time.sleep(0.05)
-        self.assertEqual(server.steam_setup_status(), {"status": "stopped"})
+        self.assertEqual(server.steam_setup_status(), {"status": "stopped", "paired": 0})
+
+    def key(self, answer):
+        return answer["url"].partition("#")[2].split(".")
+
+    def knock(self, device, key, path="/app/enter", nonce=None):
+        nonce = nonce or requests.post(f"{self.base}/app/nonce", timeout=5).json()["nonce"]
+        return requests.post(f"{self.base}{path}", timeout=5, json={
+            "id": device, "nonce": nonce, "proof": helper_devices.proof(key, nonce)})
+
+    def test_a_phone_that_scanned_once_gets_back_in(self):
+        device, key = self.key(self.start())
+        port = server._steam_setup["port"]
+        self.assertEqual(self.knock(device, key).json(), {"token": self.token})
+        self.assertEqual(oct(os.stat(helper_devices._file()).st_mode & 0o777), "0o600")
+        server.steam_setup_stop()
+        server._steam_pair_stop()                                   # sessione finita, FEYORA ancora aperta
+        self.assertEqual(server.steam_setup_status(), {"status": "stopped", "paired": 1})
+        answer = self.knock(device, key)
+        self.assertNotEqual(answer.json()["token"], self.token)
+        page = requests.get(f"{self.base}/connect/{answer.json()['token']}", timeout=5)
+        self.assertEqual(page.status_code, 200)
+        server._steam_pair_stop()                                   # FEYORA chiusa e riaperta
+        server._helper_close()
+        with patch.object(helper_firewall, "PORT", port):
+            server._helper_resume()
+        self.assertEqual(self.knock(device, key).status_code, 200)
+
+    def test_the_key_never_travels_and_an_answer_works_once(self):
+        device, key = self.key(self.start())
+        nonce = requests.post(f"{self.base}/app/nonce", timeout=5).json()["nonce"]
+        self.assertEqual(self.knock(device, key, nonce=nonce).status_code, 200)
+        self.assertEqual(self.knock(device, key, nonce=nonce).status_code, 403)     # gia' usata
+        self.assertEqual(self.knock(device, key, nonce="inventato").status_code, 403)
+        self.assertEqual(self.knock(device, "altra").status_code, 403)
+        self.assertEqual(self.knock("altro", key).status_code, 403)
+
+    def test_only_an_open_qr_adds_a_phone_and_each_phone_has_its_key(self):
+        first = self.key(self.start())
+        self.assertEqual(self.knock(*first).status_code, 200)
+        second = self.key(self.start())
+        self.assertNotEqual(first, second)
+        server.steam_setup_stop()                                   # finestra chiusa senza scansionare
+        self.assertEqual(self.knock(*second).status_code, 403)
+        self.assertEqual(helper_devices.count(), 1)
+
+    def test_a_forgotten_phone_needs_the_qr_again(self):
+        device, key = self.key(self.start())
+        self.knock(device, key)
+        self.assertEqual(self.knock(device, key, "/app/forget").status_code, 200)
+        self.assertEqual(self.knock(device, key).status_code, 403)
+        self.knock(*self.key(self.start()))
+        server.helper_forget_all()
+        self.assertEqual(helper_devices.count(), 0)
+        self.assertIsNone(server._helper_running)
+
+    def test_without_phones_nothing_listens_at_startup(self):
+        with patch.object(server, "_helper_listen") as listen:
+            server._helper_resume()
+        listen.assert_not_called()
+
+    def test_the_open_door_holds_no_data_and_answers_only_here(self):
+        self.start()
+        door = requests.get(f"{self.base}/", timeout=5)
+        self.assertEqual(door.status_code, 200)
+        self.assertNotIn(self.token, door.text)
+        self.assertEqual(requests.get(f"{self.base}/icon.png", timeout=5).headers["Content-Type"], "image/png")
+        self.assertEqual(requests.get(f"{self.base}/ping", headers={"Host": "altro.example"}, timeout=5).status_code, 403)
+        foreign = requests.get(f"{self.base}/ping", headers={"Origin": "http://altro.example"}, timeout=5)
+        self.assertNotIn("Access-Control-Allow-Origin", foreign.headers)
+
+    def test_the_computer_name_works_as_an_address(self):
+        with patch.object(server.socket, "gethostname", return_value="Salotto.lan"):
+            self.start()
+            port = server._steam_setup["port"]
+            self.assertEqual(server._helper_place()["urls"], [self.base, f"http://salotto.local:{port}"])
+            named = {"Host": f"salotto.local:{port}", "Origin": f"http://salotto.local:{port}"}
+            self.assertEqual(requests.post(f"{self.base}/remote/disable/{self.token}", headers=named, timeout=5).status_code, 200)
 
     def test_closing_the_window_ends_a_session_nobody_used(self):
         self.start()
         self.assertFalse(server.steam_setup_stop()["kept"])
-        self.assertEqual(server.steam_setup_status(), {"status": "stopped"})
+        self.assertEqual(server.steam_setup_status(), {"status": "stopped", "paired": 0})
 
     def test_use_extends_the_session_only_up_to_the_limit(self):
         self.start()

@@ -743,7 +743,7 @@ async function rescanLibrary() {
 
 // ---------------------------------------------------------------- Modals
 const MODALS = {
-  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder', discord: 'm-discord', 'control-center': 'm-control-center', onboarding: 'first-run-onboarding', apps: 'apps-page', shots: 'shots-page', options: 'm-options', menu: 'm-game-menu', shop: 'm-shop'
+  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder', discord: 'm-discord', 'control-center': 'm-control-center', onboarding: 'first-run-onboarding', apps: 'apps-page', shots: 'shots-page', options: 'm-options', menu: 'm-game-menu', shop: 'm-shop', setup: 'setup-page'
 };
 
 const ONBOARDING_VERSION_KEY = 'feyora.first-run.version';
@@ -908,6 +908,7 @@ function closeModal(afterAnimation = false) {
   if (!modalOpen) return;
   if (modalOpen === 'shots' && shotOpen) { closeShot(); return; }
   if (modalOpen === 'options' && optionsBusy) return;     // Steam si sta chiudendo
+  if (modalOpen === 'setup' && !Setup.leaving) return;    // finisce solo dal suo ultimo passo
   PadKeyboard.close();
   if (modalOpen === 'owned' && $('owned-grid').contains(focusEl)) {
     ownedLibrarySelection = focusEl.dataset.store + ':' + focusEl.dataset.appid;
@@ -995,6 +996,7 @@ function closeModal(afterAnimation = false) {
 
 function returnToHome(foreground = true) {
   if (modalOpen) closeModal();
+  if (modalOpen === 'setup') { if (window.SFX) SFX.setForeground(foreground); return; }
   if (currentCat !== 'all') setCategory('all');
   else focusCard();
   if (window.SFX) SFX.setForeground(foreground);
@@ -1027,12 +1029,13 @@ function modalFocusables() {
   }
   if (modalOpen === 'apps') return [$('apps-q'), $('apps-file'), $('apps-close'), ...$('apps-grid').children].filter((e) => e.offsetParent !== null);
   if (modalOpen === 'shots') return (shotOpen ? [$('shot-phone'), $('shot-trash'), $('shot-back')] : [$('shots-phone'), $('shots-close'), ...$('shots-grid').children]).filter((e) => e.offsetParent !== null);
+  if (modalOpen === 'setup') return Setup.focusables();
   if (modalOpen === 'menu') return [...$('gm-rows').children];
   if (modalOpen === 'options') return [...$('opt-rows').querySelectorAll('button'), $('opt-apply'), $('opt-close')].filter((e) => !e.disabled && e.offsetParent !== null);
   if (modalOpen === 'control-center') return Array.from(document.querySelectorAll('#m-control-center .cc-actions button'));
   if (modalOpen === 'details') {
     return [
-      $('md-play'), $('md-cover-btn'), $('md-options'), $('md-hide'), $('md-dlc'), $('md-remove'), $('md-close'), $('md-close-top')
+      $('md-close'), $('md-dlc'), $('md-remove'), $('md-close-top')
     ].filter((e) => e && e.offsetParent !== null);
   }
 
@@ -1044,7 +1047,7 @@ function modalFocusables() {
   return [];
 }
 
-// ---- Details Modal
+// ---- Dettagli: solo informazioni. Cio' che si fa col gioco sta nel suo menu (openGameMenu)
 function openDetails() {
   const g = curGame();
   if (!g || g.download) return;
@@ -1056,9 +1059,6 @@ function openDetails() {
   $('md-hours').textContent = g.hours ? fmtHours(g.hours) : t('time.never_played');
   $('md-path').textContent = g.install_path || g.launch_cmd || '-';
   $('md-remove').classList.toggle('hidden', g.source !== 'Custom');
-  $('md-options').classList.toggle('hidden', !hasLaunchOptions(g));
-  $('md-hide').classList.toggle('hidden', currentCat === 'emu');
-  $('md-hide').textContent = t(g.is_hidden ? 'det.unhide' : 'det.hide');
   $('md-dlc').classList.toggle('hidden', currentCat !== 'emu' || !g.id);
   $('md-dlc').textContent = t('emu.dlc');
   openModal('details');
@@ -1663,6 +1663,20 @@ async function switchGameMode(direction) {
   } catch (e) { gameModeSwitching = false; /* il server si e' gia' chiuso */ }
 }
 
+// Accendere il computer in FEYORA: {enabled} chiede la password, {next} vale una volta sola.
+async function setBoot(change) {
+  if ('enabled' in change) {
+    if (sysInfo.gamemode === 'active') return showToast(t('set.boot_desktop'), 'desktop_windows', 6000);
+    showToast(t('set.boot_wait'), 'lock', 8000);
+  }
+  try {
+    const response = await post('/api/gamemode/boot', change);
+    if (!response.ok) return showToast(t('set.boot_failed'), 'error', 5000);
+    Object.assign(sysInfo, await response.json());
+    if (change.enabled) showToast(t('set.boot_on'), 'sports_esports', 6000);
+  } catch (e) { showToast(t('set.net_err'), 'error'); }
+}
+
 async function toggleFullscreen() {
   try { await window.pywebview.api.toggle_fullscreen(); }
   catch (e) {
@@ -1756,6 +1770,7 @@ function modalHints() {
   switch (modalOpen) {
     case 'launch': return [];                       // il suo pulsante ha gia' il tasto
     case 'onboarding': return [SELECT];
+    case 'setup': return Setup.hints();
     case 'cover':
       if (artGoogle) return [['A', 'cover.pick'], ['Y', 'cover.rename'], BACK];
       if (artFraming) return [['LEFT_RIGHT', 'cover.frame'], ['A', 'cover.done'], BACK];
@@ -2156,6 +2171,7 @@ GamepadManager.on('action', ({ action }) => {
   if (modalOpen === 'shots' && shotOpen && (action === 'lb' || action === 'rb')) { stepShot(action === 'lb' ? -1 : 1); return; }
   if (modalOpen === 'settings' && (action === 'lb' || action === 'rb')) { switchSetCat(action === 'lb' ? -1 : 1, true); return; }
   if (action === 'f11') return toggleFullscreen();
+  if (modalOpen === 'setup') return Setup.action(action);
 
   if (modalOpen) {
     if (modalOpen === 'cover' && artAction(action)) return;
@@ -2750,6 +2766,7 @@ function setCats() {
         { type: 'button', id: 'launchers_check', label: 'lc.check', desc: 'lc.check_d', icon: 'refresh', run: () => checkLaunchers() })] : []),
       group('set.g.accounts',
         { type: 'button', id: 'accounts_helper', label: 'helper.name', desc: 'helper.desc', icon: 'qr_code_2', run: () => { closeModal(); openSteamSetup(); } },
+        { type: 'button', id: 'helper_forget', label: 'helper.forget', desc: t('helper.forget_d', { n: helperPaired }), icon: 'phonelink_erase', confirm: true, when: () => helperPaired > 0, run: forgetPhones },
         { type: 'button', id: 'discord_window', label: 'dc.window', desc: 'dc.window_d', icon: 'forum', run: () => { closeModal(); openModal('discord'); } },
         { type: 'keyrow', id: 'sgdb', label: 'set.sgdb', desc: 'set.sgdb_d', endpoint: '/api/sgdb/key', flag: 'sgdb_enabled',
           after: (on) => { showToast(t(on ? 'set.sgdb_on_toast' : 'set.sgdb_off_toast'), 'image'); if (on) { allGames.forEach((g) => { g.sgdb_done = false; }); fillSgdbArt(); } } }),
@@ -2766,7 +2783,8 @@ function setCats() {
       group('set.g.compare',
         tg('store_enabled.steam', 'Steam'),
         tg('store_enabled.epic', 'Epic Games'),
-        tg('store_enabled.xbox', 'Xbox / Microsoft Store')),
+        tg('store_enabled.xbox', 'Xbox / Microsoft Store'),
+        tg('store_enabled.instant', 'Instant Gaming', 'set.instant_d')),
       group('set.g.connection',
         { type: 'keyrow', id: 'itad', label: 'set.itad', desc: 'set.itad_d', endpoint: '/api/itad/key', flag: 'itad_enabled',
           after: (on) => { storeState.tiles = []; showToast(t(on ? 'set.itad_on_toast' : 'set.itad_off_toast'), 'savings'); } },
@@ -2808,6 +2826,7 @@ function setCats() {
         { type: 'info', id: 'gn', label: 'set.games_n', value: () => String(allGames.length) },
         { type: 'info', id: 'dir', label: 'set.data_dir', value: () => (sysInfo ? sysInfo.data_dir : '…') }),
       group('set.g.tools',
+        { type: 'button', id: 'setup', label: 'set.setup', desc: 'set.setup_d', icon: 'auto_awesome', when: () => IS_LINUX, run: () => { closeModal(); Setup.open(); } },
         { type: 'button', id: 'backup', label: 'set.backup', desc: 'set.backup_d', icon: 'qr_code_2', run: () => { closeModal(); openSteamSetup('files'); } },
         { type: 'button', id: 'opendata', label: 'set.open_data', desc: 'set.open_data_d', icon: 'folder_open', run: () => post('/api/system/open-data-folder', {}).catch(() => {}) },
         { type: 'button', id: 'diag', label: 'set.diag', desc: 'set.diag_d', icon: 'monitor_heart', out: true, run: () => showMemoryDiagnostics() }),
@@ -2823,6 +2842,8 @@ function setCats() {
             } catch (e) { showToast(t('set.net_err'), 'error'); }
           } },
         { type: 'button', id: 'gamemode', label: 'set.gamemode', desc: sysInfo?.legacy ? 'set.session_d' : 'set.gamemode_d', icon: 'sports_esports', when: () => sysInfo?.gamemode === 'available', run: () => switchGameMode('enter') },
+        { type: 'toggle', id: 'boot', label: 'set.boot', desc: 'set.boot_d', when: () => !!sysInfo?.boot, get: () => sysInfo.boot === 'on', set: (v) => setBoot({ enabled: v }) },
+        { type: 'toggle', id: 'boot_next', label: 'set.boot_next', desc: 'set.boot_next_d', when: () => sysInfo?.boot === 'on', get: () => sysInfo.next_boot === 'gnome', set: (v) => setBoot({ next: v ? 'gnome' : '' }) },
         { type: 'button', id: 'to_desktop', label: 'set.to_desktop', icon: 'desktop_windows', when: () => sysInfo?.gamemode === 'active', run: () => switchGameMode('leave') },
         { type: 'button', id: 'quit', label: 'set.quit', icon: 'power_settings_new', when: () => sysInfo?.gamemode !== 'active', run: () => quitApp() }),
       group('set.cat.thanks',
@@ -3740,7 +3761,6 @@ async function openSteamSetup(section = '') {
   clearTimeout(helperWatch);
   openModal('steam-setup');
   const image = $('steam-setup-qr');
-  const link = $('steam-setup-link');
   const status = $('steam-setup-status');
   $('steam-setup-key').value = '';
   $('steam-setup-keybox').classList.add('hidden');
@@ -3748,7 +3768,6 @@ async function openSteamSetup(section = '') {
   image.style.display = 'none';
   image.onload = null;
   image.onerror = null;
-  link.textContent = '';
   $('steam-setup-firewall').classList.add('hidden');
   status.textContent = t('owned.setup_starting');
   clearTimeout(steamSetupPollTimer);
@@ -3770,8 +3789,6 @@ async function openSteamSetup(section = '') {
     image.src = data.qr_data_uri;
     image.classList.remove('hidden');
     image.style.display = 'block';
-    link.href = data.url;
-    link.textContent = data.url;
     status.textContent = t('steamqr.instructions');
     pollSteamSetup();
   } catch (error) {
@@ -3785,6 +3802,7 @@ async function pollSteamSetup() {
     const response = await fetch('/api/steam/setup/status');
     const data = await response.json();
     if (!response.ok || data.status === 'stopped') throw new Error(t('owned.setup_expired'));
+    helperPaired = data.paired || 0;
     noteRestore(data);
     if (data.status === 'steam_connected') {
       statusText(t('owned.setup_key'));
@@ -3813,13 +3831,15 @@ async function pollSteamSetup() {
 }
 
 // Chiusa la finestra del QR il telefono puo' continuare: un backup ripristinato si vede subito.
-let helperWatch = null;
+// Un telefono gia' collegato rientra da solo: con almeno uno si controlla sempre.
+let helperWatch = null, helperPaired = 0, helperSession;
 let helperRestored = 0;
 async function watchHelper() {
   if (modalOpen === 'steam-setup') return;
   try {
     const data = await (await fetch('/api/steam/setup/status')).json();
-    if (data.status === 'stopped') return;
+    helperPaired = data.paired || 0;
+    if (data.status === 'stopped' && !helperPaired) return;
     noteRestore(data);
   } catch (error) { /* si riprova */ }
   helperWatch = setTimeout(watchHelper, 5000);
@@ -3848,6 +3868,7 @@ function noteFiles(data) {
 }
 
 async function noteRestore(data) {
+  if (data.session !== helperSession) { helperSession = data.session; helperRoms = helperFiles = helperRestored = 0; }
   noteRoms(data);
   noteFiles(data);
   const count = data.restored || 0;
@@ -3885,6 +3906,16 @@ async function allowHelperFirewall() {
   } finally {
     button.disabled = false;
   }
+}
+
+async function forgetPhones() {
+  try {
+    const response = await post('/api/helper/forget', {});
+    if (!response.ok) throw new Error();
+    helperPaired = 0;
+    showToast(t('helper.forgotten'), 'phonelink_erase');
+    renderSettingsKeepFocus();
+  } catch (error) { showToast(t('set.net_err'), 'error'); }
 }
 
 function statusText(message) {
@@ -4323,6 +4354,9 @@ async function markCurrentEmuGameAsDlc() {
 
 // ---------------------------------------------------------------- Store / comparatore prezzi
 const STORES = [['steam', 'Steam'], ['epic', 'Epic'], ['xbox', 'Xbox']];
+// Instant Gaming non da' i prezzi ai programmi: se ne apre la ricerca, e il prezzo si legge li'.
+const INSTANT_SEARCH = { it: 'it/ricerca', fr: 'fr/rechercher', de: 'de/suche', es: 'es/busquedas' };
+const instantUrl = (title) => `https://www.instant-gaming.com/${INSTANT_SEARCH[settings.lang] || 'en/search'}/?q=${encodeURIComponent(title)}`;
 const storeState = { tiles: [], errors: {}, mode: 'home', loading: false, token: 0, q: '', fresh: false };
 const EMU_SYSTEMS = {
   ps1: ['PlayStation 1', 'PS1', 'DuckStation'],
@@ -4506,7 +4540,6 @@ function showEmuSystem(platform) {
   const changed = hero.dataset.console !== platform;
   hero.classList.remove('empty');
   hero.dataset.console = platform;
-  $('eh-bg').dataset.label = EMU_SYSTEMS[platform][1];
   const tone = stage === 'ready' ? 'ready' : stage === 'bios' || stage === 'folder' ? 'todo' : '';
   $('eh-tags').innerHTML = `<span class="${tone}">${esc(t('emu.state_' + stage))}</span>${status?.system_managed ? `<span>${esc(t('emu.system'))}</span>` : ''}`;
   $('eh-title').textContent = emuSystemName(platform);
@@ -4518,30 +4551,21 @@ function showEmuSystem(platform) {
   $('eh-rows').innerHTML = actions.map(({ id, icon, label, detail, busy, next }) => `<button type="button" class="offer${next ? ' next' : ''}" data-f data-action="${id}"${busy ? ' aria-disabled="true"' : ''}><span class="material-symbols-outlined" aria-hidden="true">${icon}</span><span>${esc(label)}${detail ? `<small>${esc(detail)}</small>` : ''}</span></button>`).join('');
   actions.forEach(({ run }, i) => { $('eh-rows').children[i].onclick = run; });
   if (chosen) setFocus($('eh-rows').querySelector(`[data-action="${chosen}"]`) || $('eh-rows').firstElementChild, false);
-  if (changed || !hero.querySelector('#eh-bg i.on')) showEmuArt(platform);
+  if (changed) showEmuArt(platform);
 }
 
-// Lo sfondo e' quello di un gioco della console; senza, resta la sua tinta con la sigla.
-let emuArtToken = 0;
+// Disegnate da tools/gen_emulators.py: l'apparecchio e, a parte, il suo sfondo.
+const emuCover = (platform, part = '') => `/static/emulators/${platform}${part}.svg`;
 function showEmuArt(platform) {
-  const token = ++emuArtToken;
-  const sources = emuGames.filter((game) => game.platform === platform && game.banner_url).slice(0, 3).map((game) => game.banner_url);
-  const [first, second] = $('eh-bg').children;
+  const [first, second] = $('eh-bg').querySelectorAll('i');
   const front = first.classList.contains('on') ? first : second, back = front === first ? second : first;
-  const swap = (url) => {
-    if (token !== emuArtToken) return;
-    if (url) { back.style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`; back.classList.add('on'); }
-    front.classList.remove('on');
-  };
-  const next = () => {
-    const source = sources.shift();
-    if (!source) { swap(''); return; }
-    const image = new Image();
-    image.onload = () => swap(image.src);
-    image.onerror = () => { if (token === emuArtToken) next(); };
-    image.src = cachedImageUrl(source, 'background');
-  };
-  next();
+  back.style.backgroundImage = `url("${emuCover(platform, '-bg')}")`;
+  back.classList.add('on');
+  front.classList.remove('on');
+  const device = document.createElement('img');
+  device.alt = '';
+  device.src = emuCover(platform);
+  $('eh-device').replaceChildren(device);
 }
 
 function buildEmuConsole(platform) {
@@ -4551,12 +4575,9 @@ function buildEmuConsole(platform) {
   card.dataset.console = platform;
   card.setAttribute('role', 'button');
   card.setAttribute('aria-label', `${emuSystemName(platform)}, ${emulator}: ${t('emu.state_' + stage)}`);
-  const art = emuGames.find((game) => game.platform === platform && game.banner_url)?.banner_url;
   const busy = emuBusy.get(emulator);
-  card.innerHTML = `<div class="sk-art">${art ? `<img alt="" loading="lazy" src="${esc(cachedImageUrl(art, 'store'))}">` : ''}<b>${esc(label)}</b></div>
+  card.innerHTML = `<div class="sk-art" style="background-image:url('${emuCover(platform, '-bg')}')"><img alt="" src="${emuCover(platform)}"><b>${esc(label)}</b></div>
     <span class="sk-name">${esc(emulator)}</span><div class="sk-price"><b>${esc(busy ? t(busy === 'install' ? 'emu.downloading' : 'emu.updating') : t('emu.state_' + stage))}</b>${games ? `<span>${esc(emuGamesText(games))}</span>` : ''}</div>`;
-  const picture = card.querySelector('img');
-  if (picture) picture.onerror = () => picture.remove();
   card.onclick = () => enterEmuActions(card);
   return card;
 }
@@ -4972,6 +4993,7 @@ async function openUrl(url, successMessage = null) {
 
 function storeOfferUrl(tile, preferred = null) {
   if (!tile || !tile.offers) return '';
+  if (preferred === 'instant') return instantUrl(tile.title);
   // Se l'utente ha scelto uno store, non aprire silenziosamente l'offerta di un altro.
   const candidates = preferred
     ? [tile.offers[preferred] && tile.offers[preferred].url]
@@ -4987,6 +5009,7 @@ function storeSearchUrl(tile, store) {
   if (store === 'steam') return `https://store.steampowered.com/search/?term=${query}`;
   if (store === 'epic') return `https://store.epicgames.com/${locale.split('-')[0]}/browse?q=${query}`;
   if (store === 'xbox') return `https://www.xbox.com/${locale}/Search/Results?q=${query}`;
+  if (store === 'instant') return instantUrl(tile.title);
   return '';
 }
 
@@ -5013,7 +5036,7 @@ async function openShopPage(tile, store, url) {
   $('shop-icon').textContent = STORE_ICONS[store];
   $('sp-title-game').textContent = tile.title;
   $('shop-store').textContent = STORE_LABEL[store];
-  $('shop-price').innerHTML = `${offer.discount > 0 ? `<i>-${offer.discount}%</i>` : ''}${esc(offerText(offer))}`;
+  $('shop-price').innerHTML = !offer ? '' : `${offer.discount > 0 ? `<i>-${offer.discount}%</i>` : ''}${esc(offerText(offer))}`;
   $('shop-wait').textContent = t('store.opening', { store: STORE_LABEL[store] });
   $('shop-note').textContent = '';
   openModal('shop');
@@ -5092,8 +5115,8 @@ async function checkPurchase() {
   bought.checking = false;
 }
 
-const STORE_ICONS = { steam: 'desktop_windows', epic: 'storefront', xbox: 'sports_esports' };
-const STORE_LABEL = { steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox Store' };
+const STORE_ICONS = { steam: 'desktop_windows', epic: 'storefront', xbox: 'sports_esports', instant: 'key' };
+const STORE_LABEL = { steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox Store', instant: 'Instant Gaming' };
 let storeSpot = null;
 
 function offerText(o) {
@@ -5127,13 +5150,13 @@ function setStoreSpotlight(tile) {
   } else if (priced.length === 1) note = t('store.only', { store: STORE_LABEL[priced[0][0]] });
   $('sh-note').textContent = note;
 
-  // Sempre tre righe nello stesso ordine, cosi' l'occhio ritrova ogni negozio al suo posto.
+  // Sempre le stesse righe nello stesso ordine, cosi' l'occhio ritrova ogni negozio al suo posto.
   const chosen = focusEl?.closest('.offer')?.dataset.store;
   $('sh-rows').innerHTML = STORES.map(([id]) => {
     const o = tile.offers[id];
     const cheapest = o && id === tile.best && priced.length > 1;
     return `<button type="button" class="offer" data-f data-store="${id}"${o ? '' : ' disabled'}><span class="material-symbols-outlined" aria-hidden="true">${STORE_ICONS[id]}</span><span>${esc(STORE_LABEL[id])}${cheapest ? `<small>${esc(t('store.best_tag'))}</small>` : ''}</span>${o?.discount > 0 ? `<i>-${o.discount}%</i>` : ''}<b>${esc(o ? offerText(o) : t('store.na'))}</b></button>`;
-  }).join('');
+  }).join('') + (settings.store_enabled?.instant === false ? '' : `<button type="button" class="offer search" data-f data-store="instant"><span class="material-symbols-outlined" aria-hidden="true">${STORE_ICONS.instant}</span><span>${esc(STORE_LABEL.instant)}</span><b>${esc(t('store.look'))}</b></button>`);
   $('sh-rows').querySelectorAll('.offer').forEach((row) => { row.onclick = () => openStoreTile(tile, row.dataset.store); });
   if (chosen) setFocus($('sh-rows').querySelector(`[data-store="${chosen}"]:not(:disabled)`) || $('sh-rows').querySelector('.offer:not(:disabled)'), false);
   if (changed) showStoreArt(tile);
@@ -5547,8 +5570,6 @@ function bind() {
   $('shot-phone').onclick = downloadShots;
   $('shot-trash').onclick = trashShot;
   $('shot-back').onclick = closeModal;
-  $('md-options').onclick = () => openGameOptions();
-  $('md-hide').onclick = toggleHidden;
   $('opt-apply').onclick = applyGameOptions;
   $('opt-close').onclick = closeModal;
   $('br-open').onclick = () => openApp('browser');
@@ -5604,9 +5625,7 @@ function bind() {
   $('dc-main').onclick = discordMain;
 
   // Details modal
-  $('md-play').onclick = () => currentCat === 'emu' ? launchEmuGame((curGame() || {}).id, (curGame() || {}).name, (curGame() || {}).platform) : openLaunch();
   $('md-dlc').onclick = markCurrentEmuGameAsDlc;
-  $('md-cover-btn').onclick = () => { closeModal(); openCoverModal(); };
   $('md-close').onclick = closeModal;
   $('md-close-top').onclick = closeModal;
 
@@ -5699,6 +5718,7 @@ async function init() {
   setInterval(updateNet, 30000);
   setInterval(followLibrary, 5000);
   followDownloads();
+  watchHelper();
 
   syncBackgroundTasks();
   checkForFeyoraUpdate();
@@ -5711,8 +5731,8 @@ async function init() {
   }
   // The setup screen is a one-time welcome, not a per-release prompt. Any
   // previously stored version means the user has already dismissed it.
-  // On Linux there is nothing to install: it only offers the Xbox Game Bar widget.
-  if (!onboardingVersion && !IS_LINUX) setTimeout(() => openModal('onboarding'), 350);
+  // On Linux it is the guided setup (setup.js); elsewhere it offers the Xbox Game Bar widget.
+  if (!onboardingVersion) setTimeout(() => (IS_LINUX ? Setup.open(settings.setup_step) : openModal('onboarding')), 350);
 }
 
 async function checkForFeyoraUpdate() {

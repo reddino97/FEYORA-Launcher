@@ -256,7 +256,7 @@ def allow_sound_at_startup(base_url):
 
 
 def report_ready():
-    """Dice alla sessione di Legacy che FEYORA e' comparsa: altrimenti aprirebbe GNOME."""
+    """Dice alla sessione senza GNOME che FEYORA e' comparsa: altrimenti aprirebbe GNOME."""
     import game_mode
     try:
         game_mode.request("ready")
@@ -360,6 +360,8 @@ def main():
             hud_enabled = bool(server._settings_with_defaults(server.load_data()).get("hud_enabled"))
             # Senza desktop fa anche cio' che di solito fa GNOME: non si puo' spegnere.
             manager.set_enabled(hud_enabled or game_mode.active())
+            if game_mode.boots() and not game_mode.active():    # il monitor puo' cambiare
+                threading.Thread(target=game_mode.remember_desktop, daemon=True).start()
         except Exception:
             logging.exception("Impossibile inizializzare FEYORA HUD Gamescope")
 

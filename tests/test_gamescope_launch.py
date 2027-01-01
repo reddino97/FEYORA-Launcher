@@ -20,11 +20,13 @@ class Screen:
     def __init__(self):
         self.items, self.hidden, self.frames = {}, set(), collections.Counter()
         self.order, self.forced = [FEYORA], 0
+        self.players = set()
         self.windows = MagicMock()
         self.windows.front.side_effect = self.front
 
-    def open(self, window, big=True, client=False):
+    def open(self, window, big=True, client=False, player=False):
         self.items[window] = (big, client)
+        self.players.add(window) if player else self.players.discard(window)
         self.order.insert(0, window)
 
     def shut(self, window):
@@ -35,7 +37,8 @@ class Screen:
         return next(item for item in self.order if item not in self.hidden)
 
     def loading_windows(self, _everything=False):
-        return [LoadingWindow(item, item * 100, *self.items[item], item in self.hidden)
+        return [LoadingWindow(item, item * 100, *self.items[item], item in self.hidden,
+                              item in self.players)
                 for item in self.order if item != FEYORA]
 
     def count_frames(self, _active):
@@ -231,6 +234,27 @@ class QuietStartTests(unittest.TestCase):
         self.assertEqual(self.tick(), OTHER)
         self.screen.open(20, client=True)
         self.assertEqual(self.tick(), OTHER)
+
+    def test_the_music_player_stays_behind_the_game(self):
+        self.quiet = QuietStart(self.screen, lambda: self.now, music=True)
+        self.screen.open(OTHER)
+        self.quiet.begin()
+        self.screen.open(20, big=False, player=True)        # spotify-launcher che si aggiorna
+        self.assertEqual(self.tick(60), OTHER)
+        self.screen.open(21)                    # Spotify, prima di dire chi e'
+        self.assertEqual(self.tick(), 21)
+        self.screen.players.add(21)
+        self.assertEqual(self.tick(), OTHER)
+        self.screen.open(30)                    # un altro gioco, aperto intanto
+        self.assertEqual(self.tick(), 30)
+        self.tick(launch.SETTLE_SECONDS)
+        self.assertFalse(self.quiet.active)
+
+    def test_a_player_already_in_use_is_not_pushed_back(self):
+        self.quiet = QuietStart(self.screen, lambda: self.now, music=True)
+        self.screen.open(20, player=True)
+        self.quiet.begin()
+        self.assertEqual(self.tick(), 20)
 
     def test_it_stops_when_the_user_asks_for_the_client(self):
         self.quiet.begin()

@@ -81,25 +81,96 @@ select{width:100%;min-height:48px;padding:10px 14px;border:1px solid var(--line)
 #rom-list{display:grid;gap:12px}#rom-list:empty{display:none}
 .rom{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:14px;background:#0003}.rom strong{overflow-wrap:anywhere;font-size:.9rem}
 .rom .ok{color:var(--ok)}.rom .bad{color:var(--bad)}.rom .warn{color:var(--warn)}
+#home{margin-bottom:12px}
 footer{margin-top:20px;display:grid;gap:10px;text-align:center}
 @media (prefers-reduced-motion:no-preference){section{animation:in .22s ease-out}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
 """
 
+# La chiave del telefono sta dopo il # dell'indirizzo, cosi' resta anche nell'icona della schermata
+# Home. Non si invia mai: si risponde a un numero con HMAC-SHA256, scritto qui perche' i browser
+# offrono la loro crittografia solo alle pagine https.
+LINK = r"""
+const Link=(()=>{
+const SAVED='feyora-helper', shape=/^#([\w-]{8,64})\.([\w-]{32,128})$/;
+function read(){let value=shape.test(location.hash)?location.hash:'';
+  try{if(value)localStorage.setItem(SAVED,value);else value=localStorage.getItem(SAVED)||''}catch(_){}
+  return shape.test(value)?value:''}
+let saved=read();
+function sha256(bytes){
+  const K=[],H=[];let prime=2;const root=(n,p)=>{const r=n**(1/p);return(r-Math.floor(r))*4294967296|0};
+  while(K.length<64){let is=true;for(let i=2;i*i<=prime;i++)if(prime%i===0){is=false;break}if(is){if(H.length<8)H.push(root(prime,2));K.push(root(prime,3))}prime++}
+  const size=bytes.length, data=new Uint8Array((size+72)>>6<<6), view=new DataView(data.buffer), turn=(x,n)=>x>>>n|x<<32-n;
+  data.set(bytes);data[size]=128;view.setUint32(data.length-4,size*8);
+  for(let at=0;at<data.length;at+=64){const w=[];
+    for(let i=0;i<64;i++)w[i]=i<16?view.getInt32(at+i*4):(turn(w[i-2],17)^turn(w[i-2],19)^w[i-2]>>>10)+w[i-7]+(turn(w[i-15],7)^turn(w[i-15],18)^w[i-15]>>>3)+w[i-16]|0;
+    let [a,b,c,d,e,f,g,h]=H;
+    for(let i=0;i<64;i++){const one=h+(turn(e,6)^turn(e,11)^turn(e,25))+(e&f^~e&g)+K[i]+w[i]|0, two=(turn(a,2)^turn(a,13)^turn(a,22))+(a&b^a&c^b&c)|0;h=g;g=f;f=e;e=d+one|0;d=c;c=b;b=a;a=one+two|0}
+    [a,b,c,d,e,f,g,h].forEach((value,i)=>H[i]=H[i]+value|0)}
+  const out=new Uint8Array(32);H.forEach((value,i)=>new DataView(out.buffer).setInt32(i*4,value));return out}
+function hmac(key,message){const encode=new TextEncoder(), block=new Uint8Array(64), bytes=encode.encode(key);block.set(bytes.length>64?sha256(bytes):bytes);
+  const join=(first,second)=>{const all=new Uint8Array(first.length+second.length);all.set(first);all.set(second,first.length);return all};
+  return [...sha256(join(block.map(x=>x^92),sha256(join(block.map(x=>x^54),encode.encode(message)))))].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function post(path,body){const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body||{})});
+  if(response.status===403){const error=new Error('unknown');error.unknown=true;throw error}
+  if(!response.ok)throw new Error('failed');return response.json()}
+async function signed(path){const [,id,key]=shape.exec(saved), {nonce}=await post('/app/nonce');return post(path,{id,nonce,proof:hmac(key,nonce)})}
+function drop(){saved='';try{localStorage.removeItem(SAVED)}catch(_){}history.replaceState(null,'','/')}
+return{get saved(){return saved},hmac,drop,enter:()=>signed('/app/enter'),forget:()=>signed('/app/forget')}
+})();
+"""
+DOOR = r"""
+(()=>{
+const show=name=>['wait','scan'].forEach(id=>document.getElementById(id).hidden=id!==name);
+let tries=0;
+async function knock(){
+  if(!Link.saved)return show('scan');
+  if(document.hidden)return setTimeout(knock,1000);
+  try{const {token}=await Link.enter();location.replace('/connect/'+token+Link.saved)}
+  catch(error){if(error.unknown){Link.drop();return show('scan')}
+    if(++tries>1)document.getElementById('asleep').hidden=false;setTimeout(knock,2500)}}
+knock()})();
+"""
 SCRIPT = r"""
 (()=>{
 const byId=id=>document.getElementById(id), {token,text,sections}=DATA;
 let on=DATA.remote, held=false, queue=Promise.resolve(), alive=true;
-function show(name){sections.forEach(item=>{byId('page-'+item).hidden=item!==name;byId('tab-'+item).setAttribute('aria-selected',item===name)});history.replaceState(null,'','#'+name)}
+function show(name){sections.forEach(item=>{byId('page-'+item).hidden=item!==name;byId('tab-'+item).setAttribute('aria-selected',item===name)});try{sessionStorage.setItem('section',JSON.stringify([token,name]))}catch(_){}}
 sections.forEach(item=>byId('tab-'+item).addEventListener('click',()=>show(item)));
-show(sections.includes(location.hash.slice(1))&&!DATA.forced?location.hash.slice(1):DATA.section);
-function over(){alive=false;on=false;byId('app').hidden=true;byId('over').hidden=false}
+/* Rientrando si ritrova la scheda di prima; quella chiesta dal PC vince, la prima volta. */
+let last=[];try{last=JSON.parse(sessionStorage.getItem('section'))||[]}catch(_){}
+show(!DATA.forced&&sections.includes(last[1])&&(last[0]===token||!DATA.asked)?last[1]:DATA.section);
+function over(){if(!alive)return;alive=false;on=false;if(Link.saved){location.replace('/?'+Date.now()+Link.saved);return}   // un indirizzo diverso, o il browser non ricarica
+  byId('app').hidden=true;byId('over').hidden=false}
+if(Link.saved)history.replaceState(null,'','/'+Link.saved);
+/* Il nome del PC resta giusto anche quando il suo indirizzo cambia: se il telefono lo capisce, si usa quello. */
+async function settle(){
+  if(!Link.saved)return;
+  try{await Link.enter()}catch(error){if(error.unknown)Link.drop();return}
+  if(DATA.local&&!DATA.forced&&location.origin!==DATA.local){
+    const stop=new AbortController(), timer=setTimeout(()=>stop.abort(),2500);
+    try{const {id}=await (await fetch(DATA.local+'/ping',{cache:'no-store',signal:stop.signal})).json();
+      if(id===DATA.install&&!on&&!sending&&alive){location.replace(DATA.local+'/connect/'+token+Link.saved);return}}catch(_){}finally{clearTimeout(timer)}}
+  let hidden=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+  try{hidden=hidden||localStorage.getItem('feyora-home')}catch(_){}
+  byId('home-'+(/iPhone|iPad|Macintosh/.test(navigator.userAgent)?'ios':'other')).hidden=false;
+  byId('home').hidden=!!hidden}
+byId('home-done').addEventListener('click',()=>{byId('home').hidden=true;try{localStorage.setItem('feyora-home','1')}catch(_){}});
+let missed=0, beat=0;
+async function pulse(){clearTimeout(beat);if(!alive)return;
+  if(!document.hidden){
+    try{const response=await fetch('/session/check/'+token,{cache:'no-store'});missed=0;if(response.status===404&&!sending)return over()}catch(_){missed++}
+    byId('away').hidden=missed<2}
+  beat=setTimeout(pulse,missed?2500:5000)}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pulse()});
 async function ask(path,body){
   const response=await fetch(path+'/'+token,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body||{})});
   const result=await response.json().catch(()=>({}));
   if(response.status===404)over();
   if(!response.ok)throw new Error(result.detail||text.failed);
   return result}
-byId('end').addEventListener('click',()=>ask('/session/end').then(over,over));
+byId('end').addEventListener('click',async()=>{alive=false;on=false;clearTimeout(beat);
+  if(Link.saved)await Link.forget().catch(()=>{});Link.drop();
+  byId('app').hidden=true;byId('over').hidden=false;fetch('/session/end/'+token,{method:'POST'}).catch(()=>{})});
 
 const pad=byId('pad');
 if(pad){
@@ -207,6 +278,7 @@ document.querySelectorAll('[data-file]').forEach(input=>{
       if(request.status===200){say(answer.message,'ok');Object.entries(answer.statuses||{}).forEach(([name,data])=>status(name,data))}
       else if(request.status===404)over();else say(answer.detail||text.failed,'bad')};
     request.send(file)})});
+settle();pulse();
 })();
 """
 
@@ -237,6 +309,9 @@ def _document(language, accent, body):
     return (f'<!doctype html><html lang="{translations.language(language)}"><head>'
             '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,'
             'viewport-fit=cover"><meta name="theme-color" content="#070c0f"><title>FEYORA Helper</title>'
+            '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">'
+            '<meta name="apple-mobile-web-app-title" content="FEYORA"><meta name="apple-mobile-web-app-status-bar-style" content="black">'
+            '<link rel="icon" sizes="192x192" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">'
             f"<style>{faces}:root{{--one:{one};--two:{two};--on:{on}}}{STYLE}</style></head>"
             f"<body><main>{body}</main></body></html>")
 
@@ -262,6 +337,27 @@ def expired(language="it", accent=None):
     tr = _translator(language)
     return _document(language, accent, _header(tr("Il telefono per FEYORA", "Your phone for FEYORA"))
                      + _expired(tr))
+
+
+def door(language="it", accent=None):
+    """L'indirizzo che resta sul telefono: rientra da solo, o dice di scansionare il QR."""
+    tr = _translator(language)
+    return _document(language, accent, _header(tr("Il telefono per FEYORA", "Your phone for FEYORA")) + f'''
+<div id="wait" class="card" role="status"><h2>{tr("Mi collego a FEYORA…", "Connecting to FEYORA…")}</h2><p id="asleep" hidden>{_asleep(tr)}</p></div>
+<div id="scan" class="card" hidden><h2>{tr("Collega questo telefono", "Connect this phone")}</h2><p>{tr("Apri FEYORA Helper sul PC e scansiona il QR. Serve una volta sola.", "Open FEYORA Helper on the PC and scan the QR code. You only need to do it once.")}</p></div>
+<script>{LINK}{DOOR}</script>''')
+
+
+def _asleep(tr):
+    return tr("FEYORA non risponde: appena si riapre sul PC, mi ricollego da solo.",
+              "FEYORA is not answering: as soon as it opens on the PC, I will reconnect by myself.")
+
+
+def _home(tr):
+    return f'''<div id="home" class="card" hidden><h2>{tr("Tieni FEYORA a portata di mano", "Keep FEYORA at hand")}</h2>
+<p id="home-ios" hidden>{tr("Tocca Condividi, poi «Aggiungi alla schermata Home»: si apre come un’app.", "Tap Share, then “Add to Home Screen”: it opens like an app.")}</p>
+<p id="home-other" hidden>{tr("Apri il menu del browser, poi «Aggiungi a schermata Home»: avrai la sua icona fra le app.", "Open the browser menu, then “Add to Home screen”: you will find its icon among your apps.")}</p>
+<button id="home-done" type="button">{tr("Ho capito", "Got it")}</button></div>'''
 
 
 def _remote(tr, available):
@@ -412,9 +508,10 @@ def _xbox(tr, state):
 
 
 def render(token, language, *, accent, accounts, files, statuses, remote, remote_available,
-           section="", message="", failed=False, epic_login_url="", photos=()):
+           section="", message="", failed=False, epic_login_url="", photos=(), install="", local=""):
     """photos: come le elenca screenshots.listing().
 
+    install e local: il nome di questo FEYORA e il suo indirizzo .local.
     accounts: {"steam": linked|local|key|none, "epic": linked|local|none, "xbox": ...}."""
     tr = _translator(language)
     states = {"ready": tr("Al suo posto", "In place"),
@@ -423,6 +520,7 @@ def render(token, language, *, accent, accounts, files, statuses, remote, remote
               "missing": tr("Da inviare", "Not sent")}
     names = {"remote": tr("Telecomando", "Remote"), "accounts": tr("Account", "Accounts"),
              "photos": tr("Foto", "Photos"), "files": tr("File", "Files")}
+    asked = section in SECTIONS
     # Durante un accesso si resta sugli account, anche se l'indirizzo dice altro.
     forced = bool(message or epic_login_url or accounts["steam"] == "key")
     if forced:
@@ -440,7 +538,7 @@ def render(token, language, *, accent, accounts, files, statuses, remote, remote
         pages["accounts"] = (f'<p class="notice {"bad" if failed else "ok"}" role="status">'
                              f"{html.escape(message)}</p>") + pages["accounts"]
     data = {"token": token, "remote": bool(remote and remote_available), "section": section,
-            "forced": forced, "sections": SECTIONS, "head": rom_library.HEAD_BYTES, "text": {
+            "forced": forced, "asked": asked, "install": install, "local": local, "sections": SECTIONS, "head": rom_library.HEAD_BYTES, "text": {
                 "enable": tr("Attiva telecomando", "Turn on remote control"),
                 "disable": tr("Disattiva telecomando", "Turn off remote control"),
                 "on": tr("Attivo", "Remote on"), "off": tr("Spento", "Remote off"),
@@ -462,6 +560,6 @@ def render(token, language, *, accent, accounts, files, statuses, remote, remote
                      f'{"" if name == section else " hidden"}>{pages[name]}</section>' for name in SECTIONS)
     # Dentro uno <script> "</" chiuderebbe il blocco.
     values = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    return _document(language, accent, f'''{_header(tr("Il telefono per FEYORA", "Your phone for FEYORA"))}<div id="app"><nav role="tablist">{tabs}</nav>{panels}
-<footer><button id="end" type="button">{tr("Scollega il telefono", "Disconnect the phone")}</button><small>{tr("La pagina si chiude da sola dopo 10 minuti senza usarla.", "The page closes by itself after 10 minutes without use.")}</small></footer></div>
-<div id="over" hidden>{_expired(tr)}</div><script>const DATA={values};{SCRIPT}</script>''')
+    return _document(language, accent, f'''{_header(tr("Il telefono per FEYORA", "Your phone for FEYORA"))}<div id="app"><p id="away" class="notice bad" role="status" hidden>{_asleep(tr)}</p>{_home(tr)}<nav role="tablist">{tabs}</nav>{panels}
+<footer><button id="end" type="button">{tr("Scollega il telefono", "Disconnect the phone")}</button><small>{tr("Questo telefono resta collegato: quando FEYORA è aperto rientra da solo, senza QR.", "This phone stays connected: when FEYORA is open it gets back in by itself, without the QR code.")}</small></footer></div>
+<div id="over" hidden>{_expired(tr)}</div><script>const DATA={values};{LINK}{SCRIPT}</script>''')

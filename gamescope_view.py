@@ -45,7 +45,10 @@ LABELS = {
         "previous": "Precedente", "play": "Riproduci", "pause": "Pausa", "next": "Successivo",
         "open_player": "Apri {}", "players": "Cambia lettore",
         "players_title": "Lettori musicali", "players_open": "Aperti",
-        "players_closed": "Da aprire", "player_moving": "{} si apre qui…",
+        "players_closed": "Da aprire",
+        "player_behind": "Si apre in sottofondo: lo trovi in Finestre",
+        "player_here": "È già aperto: lo trovi in Finestre",
+        "player_desktop": "È già aperto sul desktop: comandalo da qui",
         "no_player": "Nessun lettore musicale aperto", "no_player_hint": "Aprilo con {}",
         "no_player_app": "Nessun lettore musicale installato",
         "moving": "Discord si apre qui…", "opening": "Si apre fra qualche secondo",
@@ -131,6 +134,7 @@ LABELS = {
         "hint_mute": "Muto", "hint_volume": "Volume",
         "system": "Arresta", "computer": "Computer", "power_off": "Spegni",
         "reboot": "Riavvia", "suspend": "Sospendi", "reboot_eac": "Riavvia con EAC",
+        "reboot_gnome": "Riavvia in GNOME",
         "confirm_hint": "Premi ancora per confermare",
         "power_hint": "Il gioco aperto verrà chiuso: salva prima la partita",
         "eac_ready": "Per Fortnite serve il riavvio con Easy Anti-Cheat",
@@ -180,7 +184,10 @@ LABELS = {
         "previous": "Previous", "play": "Play", "pause": "Pause", "next": "Next",
         "open_player": "Open {}", "players": "Change player",
         "players_title": "Music players", "players_open": "Open",
-        "players_closed": "Installed", "player_moving": "{} is opening here…",
+        "players_closed": "Installed",
+        "player_behind": "Opening in the background: find it in Windows",
+        "player_here": "Already open: find it in Windows",
+        "player_desktop": "Already open on the desktop: control it from here",
         "no_player": "No music player open", "no_player_hint": "Use {}",
         "no_player_app": "No music player installed",
         "moving": "Discord is opening here…", "opening": "It opens in a few seconds",
@@ -266,6 +273,7 @@ LABELS = {
         "hint_mute": "Mute", "hint_volume": "Volume",
         "system": "Shut down", "computer": "Computer", "power_off": "Shut down",
         "reboot": "Restart", "suspend": "Suspend", "reboot_eac": "Restart with EAC",
+        "reboot_gnome": "Restart in GNOME",
         "confirm_hint": "Press again to confirm",
         "power_hint": "The open game will be closed: save first",
         "eac_ready": "Fortnite needs a restart with Easy Anti-Cheat",
@@ -435,7 +443,8 @@ def collect(system, section: str, previous: dict, entering: bool) -> dict:
         # Lo stato di avvio non cambia finche' il computer resta acceso.
         eac = system.eac_state() if entering else previous.get("eac")
         mode = system.game_mode() if entering else previous.get("mode")
-        return {**data, "game": system.game(), "eac": eac, "mode": mode}
+        return {**data, "game": system.game(), "eac": eac, "mode": mode,
+                "boots": system.boots()}
     game = system.game()
     return {**data, "game": game, "filter": system.filter, "sharpness": system.sharpness,
             "game_size": system.x11.size(game["window"]) if game else None,
@@ -742,6 +751,8 @@ def _system(labels, data, confirming: str) -> dict:
     if mode:
         tiles.insert(0, tile("to_desktop", "desktop_windows") if mode == "active"
                      else tile("gamemode", "sports_esports"))
+    if data.get("boots"):       # il computer si accende in FEYORA
+        tiles.append(tile("reboot_gnome", "computer"))
     if eac:     # solo dove CachyOS ha gia' preparato l'avvio per Easy Anti-Cheat
         tiles.append(tile("reboot_eac", "verified_user", active=eac == "active"))
     return {"title": labels["computer"], "icon": "desktop_windows", "tiles": tuple(tiles),

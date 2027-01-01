@@ -127,24 +127,6 @@ class PlayersTests(unittest.TestCase):
         self.assertFalse(self.players.owns("steam_app_1\0steam_app_1\0"))
         self.assertFalse(self.players.owns(""))
 
-    def test_the_desktop_player_quits_politely_and_then_by_force(self):
-        self.add("spotify", "Spotify", "spotify")
-        self.buses["spotify"][0]["CanQuit"] = True
-        found = self.players.find("spotify-launcher.desktop")
-        gone = media.host.psutil.NoSuchProcess(7)
-        process = MagicMock(pid=7)
-        process.name.return_value = "spotify"
-        with patch.object(media, "_process", return_value=7), patch.object(media.time, "sleep"), \
-                patch.object(media.host.psutil, "Process", side_effect=[process, process, gone]):
-            self.players.leave_desktop(found)
-        self.assertEqual(self.calls[-1], (media.MPRIS + ".spotify", "Quit"))
-        process.terminate.assert_not_called()
-        with patch.object(media, "_process", return_value=7), patch.object(media.time, "sleep"), \
-                patch.object(media.host.psutil, "Process", return_value=process), \
-                self.assertRaisesRegex(media.OverlayError, "failed"):
-            self.players.leave_desktop(found, 0.02)
-        process.terminate.assert_called_with()
-
     def test_without_players_the_controls_fail_politely(self):
         with self.assertRaises(media.OverlayError) as error:
             self.players.control("Next")

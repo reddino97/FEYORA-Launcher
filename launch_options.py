@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import glob
 import json
+import logging
 import os
 import re
 import subprocess
@@ -44,6 +45,7 @@ STEAM_TOOLS = ("InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMa
 SYSTEM_TOOLS = ("/usr/share/steam/compatibilitytools.d",
                 "/usr/local/share/steam/compatibilitytools.d")
 MAX_FILE = 64 * 1024 * 1024
+CLOSE_SECONDS = 45      # Steam puo' avere molto da salvare nel cloud
 
 
 class OptionsError(Exception):
@@ -436,7 +438,19 @@ def _pgrep(*arguments) -> bool:
         raise OptionsError("failed") from exc
 
 
+def _steam_script(*arguments, timeout: float) -> int:
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux_session",
+                          "close-steam.sh")
+    try:
+        return host.run(["sh", script, *arguments], capture_output=True, timeout=timeout,
+                        check=False).returncode
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise OptionsError("failed") from exc
+
+
 def client_running(category: str) -> bool:
+    if category == "steam":     # un processo rimasto da uno Steam morto male non conta
+        return _steam_script("check", timeout=5) == 0
     if category != "nexus":
         return _pgrep("-x", CLIENTS[category][1])
     # Il Core avviato da nexus_core.py ha lo stesso nome, ma non e' la finestra di Nexus.
@@ -456,21 +470,16 @@ def steam_playing() -> bool:
 def _close_steam() -> None:
     if steam_playing():
         raise OptionsError("playing")
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux_session",
-                          "close-steam.sh")
-    try:
-        host.run(["sh", script], timeout=25, check=False)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise OptionsError("failed") from exc
+    if _steam_script(str(CLOSE_SECONDS), timeout=CLOSE_SECONDS + 15):
+        logging.warning("Steam non si e' chiuso in %s secondi", CLOSE_SECONDS)
+        raise OptionsError("closed_only")
 
 
 def need_closed(category: str, close: bool) -> None:
-    if client_running(category):
-        if category != "steam" or not close:
-            raise OptionsError("closed_only")
+    if category == "steam" and close:
         _close_steam()
-        if client_running(category):
-            raise OptionsError("closed_only")
+    elif client_running(category):
+        raise OptionsError("closed_only")
 
 
 def state(game: dict, folders: dict, libraries=()) -> dict:

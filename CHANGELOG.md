@@ -6,6 +6,10 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 
 ### Aggiunto
 
+- Linux: **configurazione iniziale** al primo avvio, tutta col controller: lingua, dimensione dei testi e volume, tastiera, data e ora, installazione dei negozi e accesso agli account. Una **guida** insegna i comandi facendoli provare su una Home in miniatura. Ogni passo si può saltare, si riprende da dove si era rimasti e si rifà da **Impostazioni → Sistema**.
+- Linux: dentro FEYORA e nei giochi la **tastiera** usa la disposizione del sistema, o quella scelta nella configurazione iniziale. Prima era sempre quella americana.
+- **Negozio**: **Instant Gaming** fra le offerte. FEYORA apre la ricerca sul suo sito: il prezzo si legge lì.
+- **Gestione emulatori**: una copertina illustrata e uno sfondo per ogni console.
 - **Libreria** ridisegnata: i giochi posseduti e non installati hanno una schermata intera, con sfondo e dettagli di quello scelto, ricerca (Y), ordinamento (X) e schede per store (LB/RB).
 - Linux: i giochi **Steam** si scaricano **in sottofondo**, senza passare dalla finestra di Steam. Il disco si sceglie da solo; se ce n'è più di uno adatto, FEYORA chiede quale usare. Epic Games apre la propria finestra, perché l'installazione va confermata lì.
 - Linux: i giochi **Xbox** e Game Pass si scaricano **dentro FEYORA**, con la percentuale sulla copertina. Lavora il motore di Nexus, senza aprirne la finestra; se Nexus è già aperto, o se cambia versione in modo incompatibile, si usa la sua finestra come prima.
@@ -17,6 +21,7 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 - L'icona degli emulatori è un gamepad rétro.
 - Linux: **Minecraft** da Prism Launcher. Le istanze si rilevano da sole e stanno in una scheda sola; se sono più di una FEYORA chiede quale avviare.
 - Linux: le notifiche dei programmi compaiono sopra il gioco, con l'overlay acceso.
+- Linux con GNOME: **Accendi in FEYORA**, in Impostazioni → Sistema, fa partire il computer direttamente in FEYORA, senza desktop e senza password, come SteamOS. **Torna al desktop** apre GNOME senza un nuovo accesso, **Riavvia in GNOME** vale una volta sola, e se FEYORA non parte si apre GNOME.
 - Linux, modalità gioco: tasti multimediali della tastiera e richieste di password gestiti da FEYORA. **Riavvia con EAC** funziona anche da lì.
 - Linux: dopo **Riavvia con EAC** FEYORA si riapre da sola all'accesso, in modalità gioco se era aperta così.
 - Linux: **FEYORA Legacy**, un pacchetto separato per i computer su cui Gamescope non funziona. FEYORA e i giochi stanno sul desktop, con lo stesso overlay: pannello, contatore e limite FPS, finestre, catture, mouse gamepad e tastiera. L'overlay è disegnato dentro il fotogramma del gioco, come fa Steam, oppure in una finestra sopra al gioco dove non è possibile. Mancano solo le funzioni di Gamescope (VRR, HDR e filtri). Si crea con `build-flatpak.sh --legacy`.
@@ -34,7 +39,7 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 - Linux: **DuckStation e PCSX2 si configurano da soli**: controller, risoluzione adatta allo schermo, cartella dei giochi e procedura iniziale saltata. Le scelte già fatte nell'emulatore restano, e del file originale si conserva una copia. Il BIOS va sempre aggiunto dall'utente.
 - **Gestione emulatori**: ogni scheda dice se è pronta o cosa manca (BIOS o cartella dei giochi), col pulsante per aggiungerlo.
 - **Backup** con FEYORA Helper: impostazioni, preferiti, giochi nascosti, ore di gioco e chiavi di SteamGridDB e IsThereAnyDeal in un file, da ripristinare allo stesso modo.
-- **Nascondi**, nei dettagli di un gioco, lo toglie dalle schede senza disinstallarlo; si rivede in **Impostazioni → Libreria → Giochi nascosti**.
+- **Nascondi**, nelle opzioni di un gioco, lo toglie dalle schede senza disinstallarlo; si rivede in **Impostazioni → Libreria → Giochi nascosti**.
 - Linux: avviso sopra il gioco quando la batteria del controller scende al 20% e al 10%.
 - Linux: lo schermo resta acceso mentre un gioco è aperto; si disattiva in **Impostazioni → Generale**.
 - **Tastiera virtuale** per il controller: compare quando c'è da scrivere, si chiude con B e si può disattivare. Ha maiuscole, simboli e lettere accentate. Su Linux, con l'overlay, funziona anche negli altri programmi insieme al **Mouse gamepad**.
@@ -77,6 +82,8 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 
 ### Modificato
 
+- **FEYORA Helper** resta collegato: il QR si scansiona una volta sola, poi il telefono rientra da solo, anche se cambia l'indirizzo del PC. Si può aggiungere alla schermata Home, e si scollega dal telefono o da **Impostazioni → Libreria**. La finestra del QR non mostra più l'indirizzo locale.
+- **Dettagli** mostra solo le informazioni del gioco: avvio, copertina, opzioni e Nascondi stanno nelle **Opzioni** (tasto Menu).
 - **Riquadri della Home**: col controller ci si muove come li si vede. Sinistra e destra passano da un pulsante all'altro e ricominciano da capo, su e giù raggiungono **Apri Spotify**.
 - **Gestione emulatori** ridisegnata come il negozio: la console scelta in grande, con quello che si può fare, e sotto le file di quelle da completare, pronte e da installare.
 - **12 lingue ovunque**: anche overlay, FEYORA Helper e messaggi d'errore, prima solo in italiano o in inglese. L'overlay segue subito il cambio di lingua.
@@ -90,10 +97,10 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 - **Negozio** ridisegnato: grande riquadro ad altezza fissa col gioco scelto e i prezzi a confronto, file orizzontali per preferiti, offerte, gratis e ultime uscite, comandi in basso e animazioni come nella Home. La pagina non si muove più quando il titolo è lungo.
 - **Copertina e sfondo** ridisegnati a schermo intero: le immagini si provano dal vero scorrendo la fila, LB/RB passa dall'una all'altro, X inquadra e Y rimette la predefinita. Ci sono anche le schermate di Steam, e di ogni immagine si leggono provenienza e misure.
 - Le voci dei menu, le offerte del negozio e le tessere dell'overlay compaiono insieme, non più una dopo l'altra.
-- Linux: **Spotify** si apre dentro FEYORA, come Discord, e si usa col **Mouse gamepad**. Se era aperto sul desktop viene chiuso e riaperto, quindi la musica si interrompe.
+- Linux: **Spotify** e gli altri lettori si aprono in sottofondo, dalla Home e dall'overlay: non coprono più FEYORA né il gioco. La finestra si raggiunge da **Finestre**, e se il lettore era già aperto, anche sul desktop, la musica non si interrompe.
 - I tasti del controller sono icone disegnate, a colori, al posto dei caratteri speciali: nel launcher e nell'overlay, in stile Xbox o PlayStation. Anche LB/RB e L1/R1 seguono lo stile scelto.
 - Linux: passando dal gioco a FEYORA e viceversa nessuna finestra viene più chiusa e riaperta: il cambio è immediato. Chiudendo una finestra si torna a quella usata prima.
-- **FEYORA Helper** ridisegnato con l'aspetto del launcher: schede Telecomando, Account e File, touchpad con due dita, frecce, avanzamento degli invii. Dice quando non serve accedere agli store e resta aperto finché lo si usa.
+- **FEYORA Helper** ridisegnato con l'aspetto del launcher: schede Telecomando, Account e File, touchpad con due dita, frecce, avanzamento degli invii. Dice quando non serve accedere agli store.
 - Finestra Discord rifatta: dice se Discord è aperto, mostra come ti vedono gli amici ed è tradotta in tutte le lingue. Prima su Linux mostrava solo un errore. L'elenco degli amici compare nelle build che includono il Discord Social SDK.
 - Flatpak: una sola icona, che apre FEYORA con l'overlay attuale quando Gamescope è installato.
 - Fila dei giochi: scorrimento continuo anche tenendo premuta la direzione, senza più il rimbalzo della tessera scelta. La prima tessera parte allineata al titolo.
@@ -109,6 +116,8 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 
 ### Corretto
 
+- Linux: l'**installazione da Steam** non riusciva se Steam era stato chiuso male e ne restava un processo bloccato. Ora FEYORA lo riconosce, lo chiude e prosegue.
+- Linux: il **limite FPS** dell'overlay proponeva valori che Gamescope non può rispettare (a 60 Hz 40 diventava 60). Ora mostra solo quelli adatti allo schermo e, se non va ricordato, finisce col gioco.
 - **Libreria**: risalendo l'elenco col controller, la selezione saltava sui pulsanti in alto prima di arrivare alla prima riga.
 - Home: dal pulsante delle catture le frecce muovevano i giochi invece di scorrere la barra in alto.
 - Windows: FEYORA compilata dal codice non partiva, perché cercava un modulo che esiste solo su Linux.

@@ -1,6 +1,6 @@
 """Le pagine dei negozi dentro FEYORA, comandate dal controller (Linux).
 
-Steam, Epic Games e Xbox si aprono sul sito vero, sopra la pagina di FEYORA: si legge la scheda del
+Steam, Epic Games, Xbox e Instant Gaming si aprono sul sito vero, sopra la pagina di FEYORA: si legge la scheda del
 gioco, si guardano immagini e prezzi. Qui non si accede e non si paga: accesso, carrello e cassa non
 si aprono, perche' una password o una carta vanno scritte soltanto nel client del negozio o nel
 browser dell'utente. Per quello c'e' il pulsante Acquista di FEYORA.
@@ -18,7 +18,7 @@ EVENTS = {"close", "private"}
 ANSWER = 8              # secondi: un blocco entro questo tempo e' la risposta al tasto premuto
 WIDTH = 1380            # le pagine sono fatte per questa larghezza: il resto e' ingrandimento
 # Accesso, carrello, cassa e account: mai dentro FEYORA.
-PRIVATE = re.compile(r"/(login|signin|sign-in|join|cart|checkout|purchase|payment|account|wishlist|auth|id)(/|$)", re.I)
+PRIVATE = re.compile(r"/(login|signin|sign-in|join|cart|panier|user|checkout|purchase|payment|account|wishlist|auth|id)(/|$)", re.I)
 
 SCRIPT = r"""
 (() => {
@@ -204,7 +204,8 @@ def allowed(address: str) -> bool:
         return True
     if PRIVATE.search(path):
         return False
-    return (host in ("store.steampowered.com", "store.epicgames.com", "www.xbox.com", "xbox.com", "apps.microsoft.com")
+    return (host in ("store.steampowered.com", "store.epicgames.com", "www.xbox.com", "xbox.com", "apps.microsoft.com",
+                     "www.instant-gaming.com")
             or host in ("www.microsoft.com", "microsoft.com") and re.search(r"/(store|p|d)/", path) is not None)
 
 

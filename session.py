@@ -16,8 +16,10 @@ def gamescope() -> bool:
 
 
 def alone() -> bool:
-    """Vero nella sessione FEYORA di Legacy, senza GNOME (linux_session/legacy-session.sh)."""
-    return legacy() and os.environ.get("FEYORA_GAMEMODE") == "1"
+    """Vero nelle sessioni della schermata di accesso, dove GNOME non c'e' nemmeno dietro:
+    linux_session/console-session.sh e, per Legacy, legacy-session.sh."""
+    return os.environ.get("FEYORA_GAMEMODE") == "1" and (
+        legacy() or os.environ.get("FEYORA_GAMEMODE_ALONE") == "1")
 
 
 def has_overlay() -> bool:

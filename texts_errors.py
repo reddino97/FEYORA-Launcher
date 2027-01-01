@@ -145,7 +145,6 @@ Troppi tentativi. Avvia una nuova configurazione Steam.|Too many attempts: start
 La chiave deve contenere 32 caratteri esadecimali.|The key must have 32 characters, digits and letters from A to F.
 Verifica non riuscita. Controlla chiave e privacy dei giochi Steam.|Check failed. Check the key and your Steam game privacy.
 Nessun indirizzo IPv4 locale disponibile. Collega il PC alla stessa rete del telefono.|Connect the PC to the same network as the phone.
-Non posso aprire una porta temporanea sulla rete locale: {reason}|FEYORA Helper did not start. Check the network permissions and try again.
 FEYORA Helper non è partito. Controlla le autorizzazioni di rete e riprova.|FEYORA Helper did not start. Check the network permissions and try again.
 Cattura non spostata nel cestino|The capture was not moved to the trash.
 Ricerca non valida|This search is not valid.

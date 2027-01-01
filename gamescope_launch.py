@@ -20,6 +20,8 @@ HELPER_SECONDS = 12         # oltre, una finestra piccola forse aspetta una risp
 CLIENT_SECONDS = 10         # oltre, un client forse aspetta una risposta: lo si dice
 DOUBT_SECONDS = 60          # il processo del gioco non si riconosce: ci si fida della finestra
 QUIET_SECONDS = 90          # in cui un client aperto nascosto puo' mostrare le sue finestre
+MUSIC_SECONDS = 300         # lo stesso per un lettore: spotify-launcher prima lo aggiorna
+SETTLE_SECONDS = 20         # dopo la finestra del lettore, per le altre che apre
 GIVE_UP_SECONDS = 900       # Steam puo' aggiornare il gioco prima di avviarlo
 
 
@@ -29,6 +31,7 @@ class LoadingWindow(NamedTuple):
     big: bool
     client: bool            # di Steam, Epic, Nexus...: non e' mai il gioco
     hidden: bool
+    player: bool = False    # del lettore musicale
 
 
 class LaunchWatch:
@@ -148,18 +151,25 @@ class LaunchWatch:
 
 
 class QuietStart:
-    """FEYORA ha aperto un client nascosto, per scaricare: le finestre che mostra partendo restano
-    dietro. Si raggiungono comunque dalle Finestre dell'overlay."""
+    """FEYORA ha aperto un programma che deve restare dietro: un client, per scaricare, o con
+    `music` il lettore musicale. Si raggiunge comunque dalle Finestre dell'overlay."""
 
-    def __init__(self, system, clock=time.monotonic):
-        self.system, self._clock = system, clock
+    def __init__(self, system, clock=time.monotonic, music: bool = False):
+        self.system, self._clock, self._music = system, clock, music
         self.active = False
+
+    def _windows(self) -> dict[int, LoadingWindow]:
+        return {item.window: item for item in self.system.loading_windows(True)}
+
+    def _stays_behind(self, item: LoadingWindow) -> bool:
+        return item.window not in self._old and (item.player if self._music else item.client)
 
     def begin(self) -> None:
         if not self.active:
-            self._front = self.system.windows.front()
-            self._old = {item.window for item in self.system.loading_windows()}
-        self._since, self.active = self._clock(), True
+            self._used = [self.system.windows.front()]      # dalla piu' recente
+            self._old = set(self._windows())
+        self._until = self._clock() + (MUSIC_SECONDS if self._music else QUIET_SECONDS)
+        self.active = True
 
     def stop(self) -> None:
         self.active = False
@@ -167,17 +177,24 @@ class QuietStart:
     def tick(self) -> None:
         if not self.active:
             return
-        if self._clock() - self._since > QUIET_SECONDS:
+        now = self._clock()
+        if now > self._until:
             self.stop()
             return
-        windows = {item.window: item for item in self.system.loading_windows()}
-        front = self.system.windows.front()
-        if front not in windows or not windows[front].client or front in self._old:
-            self._front = front         # cio' che si stava usando
+        windows, front = self._windows(), self.system.windows.front()
+        if front not in windows or not self._stays_behind(windows[front]):
+            if front != self._used[0]:          # cio' che si stava usando
+                self._used = [front, *(item for item in self._used if item != front)]
             return
+        if self._music and windows[front].big:  # il lettore c'e': ne manca al piu' un'altra
+            self._until = min(self._until, now + SETTLE_SECONDS)
+        # Spotify dice chi e' solo dopo aver aperto la finestra: per un attimo puo' essere
+        # sembrata quella in uso.
+        before = next((item for item in self._used if item not in windows
+                       or not self._stays_behind(windows[item])), 0)
         try:
-            if self._front in windows:
-                self.system.show_window(self._front)
+            if before in windows:
+                self.system.show_window(before)
             else:
                 self.system.show_launcher()
         except OverlayError:

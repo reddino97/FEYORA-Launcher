@@ -156,7 +156,8 @@ class RequestTest(Steam):
         values = installs._values(str(self.manifest()))
         self.assertEqual(values, {"appid": "42", "Universe": "1", "name": "Gioco: Uno",
                                   "StateFlags": "1026", "installdir": "Gioco Uno"})
-        self.assertEqual(self.events, [["/usr/bin/steam", "-silent"]])
+        # Anche a Steam chiuso: puo' aver lasciato qualche processo.
+        self.assertEqual(self.events, ["chiuso", ["/usr/bin/steam", "-silent"]])
         self.assertFalse(installs._requests)
 
     def test_open_steam_is_closed_first_and_comes_back_hidden(self):

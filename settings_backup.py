@@ -11,7 +11,7 @@ import themes
 
 KIND, VERSION = "feyora-backup", 1
 MAX_BYTES = 8 * 1024 * 1024
-PRIVATE = ("steam_web_api_key", "steam_id", "onboarding_version")
+PRIVATE = ("steam_web_api_key", "steam_id", "onboarding_version", "setup_step")
 KEYS = ("sgdb_key", "itad_key")     # assenti nel backup, non cancellano quelle che ci sono
 LISTS = ("favorites", "hidden_games", "emu_dlc_games")
 LINKS = ("custom_covers", "custom_backgrounds")     # solo indirizzi web: i file restano sul PC

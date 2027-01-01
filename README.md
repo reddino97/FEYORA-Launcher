@@ -55,7 +55,7 @@ FEYORA è un **Vibe-coded Game Launcher**: un progetto sviluppato con l'aiuto de
 - Preferiti e ordinamento per giochi recenti, più giocati o aggiunti.
 - Dettagli con tempo di gioco misurato dal launcher mentre il gioco è in esecuzione, ultimo avvio, percorso e dimensione su disco quando disponibili.
 - Rimozione dalla libreria dei collegamenti aggiunti manualmente.
-- **Nascondi**, nei dettagli, toglie un gioco dalle schede senza disinstallarlo. Si rivede in **Impostazioni → Libreria → Giochi nascosti**.
+- **Nascondi**, nelle opzioni, toglie un gioco dalle schede senza disinstallarlo. Si rivede in **Impostazioni → Libreria → Giochi nascosti**.
 - **Opzioni** di ogni gioco con il tasto **Menu**: avvio, versione di Proton, opzioni di avvio, preferito, copertina e sfondo, dettagli, Nascondi.
 - **Proton** (Linux), in **Impostazioni → Proton**: scarica e aggiorna [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) e [Proton-CachyOS](https://github.com/CachyOS/proton-cachyos) per Steam dalle pagine ufficiali, controllandone l'impronta. Da lì si passano i giochi alla versione più recente e si rimuovono quelle installate da FEYORA che nessun gioco usa. La versione per un singolo gioco si sceglie dalle sue **Opzioni**; Epic e Nexus la scelgono da soli e FEYORA la mostra soltanto.
 - **Opzioni di avvio** (Linux), per i giochi Steam, Epic e Nexus: interruttori per i parametri più usati e, con Steam, la versione di Proton. Le scelte si salvano nel client del gioco, che deve essere chiuso: Steam lo chiude FEYORA quando si preme **Applica**, gli altri vanno chiusi a mano. I parametri scritti da te restano, e accanto al file modificato rimane una copia `.feyora-backup`.
@@ -110,7 +110,9 @@ I **giochi** finiscono nella cartella scelta per la loro console in **Gestisci e
 
 Il **backup** contiene impostazioni, preferiti, giochi nascosti, app aggiunte, ore di gioco e le chiavi di SteamGridDB e IsThereAnyDeal; non gli accessi a Steam ed Epic né le immagini scelte dal PC. Il ripristino aggiunge senza cancellare ciò che c'è già. Il file contiene le chiavi in chiaro e viaggia sulla rete locale senza cifratura: usa una rete fidata e non condividerlo.
 
-Si apre da **Impostazioni → Libreria → FEYORA Helper** o dalla sezione EMU. La pagina resta attiva finché la si usa e si chiude dopo 10 minuti di inattività, o con **Scollega il telefono**.
+Si apre da **Impostazioni → Libreria → FEYORA Helper** o dalla sezione EMU.
+
+Il QR si scansiona **una volta sola**: poi il telefono rientra da solo ogni volta che FEYORA è aperto, e se si chiude aspetta che torni. Con **Aggiungi alla schermata Home**, dal browser del telefono, FEYORA Helper ha la sua icona. Ogni telefono riceve una chiave propria, che non viaggia sulla rete; si toglie da **Scollega il telefono** sulla pagina, o per tutti da **Impostazioni → Libreria → Scollega i telefoni**. Con almeno un telefono collegato FEYORA resta in ascolto sulla rete di casa (porta 28470) finché è aperto. La pagina non è cifrata: usala su una rete fidata.
 
 Su Linux il firewall può bloccare il telefono. FEYORA se ne accorge con `ufw` e `firewalld` e propone di aprire la porta TCP 28470 alla sola rete locale. A mano, con `ufw`: `sudo ufw allow from 192.168.1.0/24 to any port 28470 proto tcp`, adattando la rete. Per annullare, lo stesso comando con `ufw delete allow`.
 
@@ -139,8 +141,9 @@ Il negozio permette di scoprire giochi e confrontare le offerte disponibili da *
 - Preferiti del negozio e aggiornamento manuale dei risultati.
 - **Pagina del negozio** (Linux) dentro FEYORA, da usare col controller. Su Windows si apre il browser.
 - **Acquista** apre lo store ufficiale: accesso e pagamento avvengono solo lì, FEYORA non li gestisce e non li vede.
+- **Instant Gaming** fra le offerte: FEYORA apre la ricerca sul suo sito, dove si legge il prezzo.
 - Selezione del paese e dei negozi da includere.
-- Integrazione facoltativa con **IsThereAnyDeal**, tramite chiave API.
+- I prezzi arrivano direttamente da Steam, Epic Games e Microsoft, senza chiavi. **IsThereAnyDeal**, facoltativo e con chiave API, completa quelli che mancano.
 - Strumento nelle impostazioni per controllare la connessione ai servizi.
 
 Le offerte si aprono nel browser sul sito del venditore, dove puoi consultare i dettagli e completare l'acquisto. Prezzi e risultati dipendono dalla regione, dalla disponibilità dei servizi e dai dati restituiti: una fonte non raggiungibile può lasciare alcune offerte mancanti.
@@ -225,7 +228,7 @@ Nel pannello LB/RB cambiano sezione, la croce direzionale o la levetta scelgono,
 - **Connessione**: dice se sei collegato via cavo (con la velocità) o in Wi-Fi e quale DNS usi. **Reti Wi-Fi** elenca quelle visibili e chiede la password con una tastiera su schermo; **DNS** passa fra automatico, Cloudflare, Google, Quad9 e AdGuard. Se la connessione manca compare un avviso sopra il gioco: premendo Guida si apre questa sezione. Usa NetworkManager (`nmcli`); le reti aziendali vanno configurate dal desktop. Nella stessa sezione c'è il **Bluetooth**: si accende e si spegne, e **Dispositivi** elenca quelli abbinati, con la batteria se la comunicano, e quelli vicini in abbinamento. **A** collega o scollega, **X** due volte rimuove. Usa BlueZ; per cercare dispositivi nuovi serve `bluetoothctl` (pacchetto `bluez-utils` su Arch). I dispositivi che chiedono un codice vanno abbinati dal desktop.
 - **Audio**: volume, muto e microfono. **Cambia uscita** apre l'elenco di uscite e microfoni collegati, **Volume app** regola ogni applicazione che sta suonando (`wpctl` e `pw-dump`).
 - **Suoni**: gli stessi del launcher, anche sopra il gioco. Stile e volume si scelgono in **Controller e audio**; **Suoni dell'overlay**, in **HUD**, li spegne solo lì.
-- **Musica**: copertina, avanzamento e comandi del lettore attivo (MPRIS). **Apri Spotify** lo apre dentro FEYORA, da usare col **Mouse gamepad**: se era aperto sul desktop viene chiuso e riaperto, e la musica si interrompe; **Cambia lettore** passa a un altro lettore aperto o ne apre uno installato, e la scelta viene ricordata. Le copertine online, come quelle di Spotify, vengono scaricate dall'indirizzo indicato dal lettore.
+- **Musica**: copertina, avanzamento e comandi del lettore attivo (MPRIS). **Apri Spotify** lo apre in sottofondo, senza coprire FEYORA o il gioco: la sua finestra si raggiunge da **Finestre** e si usa col **Mouse gamepad**; se era già aperto, anche sul desktop, resta com'è. **Cambia lettore** passa a un altro lettore aperto o ne apre uno installato, sempre in sottofondo, e la scelta viene ricordata. Le copertine online, come quelle di Spotify, vengono scaricate dall'indirizzo indicato dal lettore.
 - **Prestazioni**: CPU, GPU, RAM e VRAM, contatore FPS sempre visibile (essenziale o completo, in uno dei quattro angoli), limite FPS, profilo energia (`powerprofilesctl`), **Refresh variabile** e **HDR**. Questi ultimi due richiedono uno schermo che li preveda; dentro il desktop vanno accesi anche nelle impostazioni degli schermi, e per l'HDR serve pure la voce nelle **Opzioni di avvio** del gioco. I dati della GPU sono disponibili con le schede AMD e, in FEYORA Legacy, NVIDIA. Il contatore non richiede MangoHud.
 - **Scaling**: filtri Lineare, FSR, NIS e Pixel di Gamescope con nitidezza. Hanno effetto solo se il gioco usa una risoluzione più bassa dello schermo. **Ricorda** li riapplica, insieme al limite FPS, quando il gioco viene riaperto.
 - **OptiScaler e NoExcuse** (in Scaling): mod che si inseriscono nel gioco, solo per giocare da soli. FEYORA le blocca se Steam segnala multigiocatore, cooperativa o schermo condiviso, se la cartella contiene un anti-cheat o se non riesce a verificarlo. Valgono dal prossimo avvio, si tolgono dallo stesso tasto e **Menu mod** apre il loro pannello nel gioco. [OptiScaler](https://github.com/optiscaler/OptiScaler) richiede Proton-CachyOS o GE-Proton, che lo scaricano da soli. [NoExcuse-FG](https://github.com/versodv/NoExcuse-FG) è sperimentale su Linux: richiede una Radeon RX 7000 o 9000 e un gioco con la generazione di fotogrammi FSR 3.1. FEYORA non lo include: scarica dal suo autore la versione ufficiale e ne controlla l'impronta; il file originale del gioco resta accanto, col nome `.old`.
@@ -238,7 +241,16 @@ Nel pannello LB/RB cambiano sezione, la croce direzionale o la levetta scelgono,
 
 **Modalità gioco.** FEYORA può prendere tutto lo schermo senza desktop intorno, come SteamOS. Si apre da **Impostazioni → Sistema → Modalità gioco**, dalla sezione **Arresta** dell'overlay o con il tasto destro sull'icona. Il desktop resta aperto su un altro schermo virtuale: **Torna al desktop**, nella sezione **Arresta**, o la chiusura di FEYORA ci riportano com'era, senza password. Prima del passaggio FEYORA chiude lo Steam del desktop, che altrimenti riceverebbe i giochi.
 
-In modalità gioco l'overlay è sempre acceso e fa la parte del desktop: gestisce i tasti multimediali della tastiera (volume, muto, microfono, brani) e mostra le richieste di password, da scrivere con la tastiera o col controller. Con il Flatpak valgono solo per i comandi di FEYORA, come **Riavvia con EAC**: se la password la chiede un altro programma, la finestra resta sul desktop. Se un programma si blocca, Guida apre comunque l'overlay: da **Finestre** lo si chiude con la forza, da **Arresta** si torna al desktop.
+**Accendere il computer in FEYORA.** Con GNOME e GDM, **Impostazioni → Sistema → Accendi in FEYORA** fa partire il computer direttamente in Gamescope e FEYORA, senza desktop e senza password, come SteamOS. Si attiva dal desktop e chiede la password di amministratore una volta.
+
+- **Torna al desktop**, o la chiusura di FEYORA, apre GNOME nello stesso accesso, senza password. Da lì **Modalità gioco** riporta a FEYORA lasciando GNOME aperto.
+- **Riavvia in GNOME**, nella sezione **Arresta** dell'overlay, o **Prossima accensione in GNOME**, nelle impostazioni, valgono una volta sola.
+- Se FEYORA non parte due volte di seguito si apre GNOME. I dettagli sono in `~/.local/share/FEYORA/gamemode.log`.
+- L'accesso è automatico: chi accende il computer entra nell'account. La password dell'utente non cambia, ma il portachiavi resta chiuso finché un programma non la chiede.
+
+`linux_session/console-setup.sh` aggiunge la sessione **FEYORA** (`/usr/share/wayland-sessions/feyora-gamescope.desktop`), i suoi script in `/usr/local/lib/feyora-gamemode` e la scelta dei portali, poi attiva l'accesso automatico di GDM. Spegnendo l'opzione torna tutto com'era; se FEYORA non c'è più: `sudo sh /usr/local/lib/feyora-gamemode/setup.sh remove`.
+
+In modalità gioco l'overlay è sempre acceso e fa la parte del desktop: gestisce i tasti multimediali della tastiera (volume, muto, microfono, brani) e mostra le richieste di password, da scrivere con la tastiera o col controller. Con il Flatpak valgono solo per i comandi di FEYORA, come **Riavvia con EAC**: se la password la chiede un altro programma, la finestra resta sul desktop. Accendendo il computer in FEYORA il desktop non c'è, e le mostra tutte FEYORA. Se un programma si blocca, Guida apre comunque l'overlay: da **Finestre** lo si chiude con la forza, da **Arresta** si torna al desktop.
 
 Servono Gamescope, systemd e polkit. La prima volta FEYORA chiede la password di amministratore ed esegue `linux_session/setup.sh`, che installa due file: il servizio `/etc/systemd/system/feyora-gamemode@.service` e la regola `/etc/polkit-1/rules.d/49-feyora-gamemode.rules`, con cui ogni utente avvia e ferma soltanto la propria sessione e riavvia per Easy Anti-Cheat senza password. Si tolgono con `sudo sh linux_session/setup.sh remove`. Se qualcosa non va, i dettagli sono in `~/.local/share/FEYORA/gamemode.log`; `Ctrl+Alt+F2` torna comunque al desktop.
 
@@ -279,6 +291,8 @@ Per creare la cartella Linux PyInstaller esegui `PYTHON=/percorso/venv/bin/pytho
 ### Primo avvio
 
 Su Linux apri **FEYORA** dal menu delle applicazioni. Su Windows installa il programma scaricato da [Releases](https://github.com/reddino97/FEYORA-Launcher/releases) e aprilo dal collegamento creato; se hai la cartella già compilata, avvia `FEYORA.exe`.
+
+Su Linux si apre la **configurazione iniziale**: lingua, testi e volume, tastiera, data e ora, negozi, una guida ai comandi da provare col controller e l'accesso agli account. **View** la salta; si rifà da **Impostazioni → Sistema → Configurazione iniziale**. Per il resto:
 
 1. Avvia il launcher e lascia completare la scansione dei giochi installati.
 2. Apri **Impostazioni → Libreria** per scegliere le piattaforme e collegare gli account.

@@ -107,24 +107,31 @@ class WindowTests(SystemTestCase):
         del self.screen.windows[20]["_FEYORA_SIZE"]
         self.assertTrue(all(item.big for item in self.system.loading_windows()))
 
-    def test_a_player_on_the_desktop_moves_here(self):
+    def test_a_player_already_open_is_left_alone(self):
         self.open_windows()
         players = self.system.players = MagicMock()
-        players.names.return_value, players.on_desktop.return_value = {"spotify"}, True
-        self.assertFalse(self.system.show_player("s"))
-        players.leave_desktop.assert_called_once_with(players.find.return_value)
+        players.owns.return_value = False
+        players.names.return_value = {"spotify"}
+        players.find.return_value = None
+        self.assertEqual(self.system.start_player("s"), "")
         players.launch.assert_called_once_with("s")
-        self.screen.open(20, 5, "Spotify")
-        self.screen.windows[20]["class"] = "spotify\0spotify\0"
-        self.system.show_launcher()
-        players.on_desktop.return_value = False
-        self.assertTrue(self.system.show_player("s"))
-        self.assertEqual(self.screen.front(), 20)
-        players.names.return_value = set()          # un browser: resta dov'e'
+        players.find.return_value = {"bus": "b"}
         players.on_desktop.return_value = True
-        self.assertFalse(self.system.show_player("chromium"))
-        players.raise_window.assert_called_once_with(players.find.return_value)
-        players.leave_desktop.assert_called_once()
+        self.assertEqual(self.system.start_player("s"), "desktop")
+        self.screen.open(20, 5, "Spotify")
+        self.screen.windows[20]["class"] = "spotify\0Spotify\0"
+        self.system.show_launcher()
+        players.find.return_value = None        # aperto, ma non ancora pronto ai comandi
+        self.assertEqual(self.system.start_player("s"), "here")
+        self.assertNotEqual(self.screen.front(), 20)
+        players.launch.assert_called_once()
+
+    def test_the_spotify_download_window_counts_as_the_player(self):
+        self.open_windows((20, 5, "Downloading spotify"), (30, 6, "Password"))
+        for window in (20, 30):
+            self.screen.windows[window]["class"] = "zenity\0Zenity\0"
+        self.assertEqual({item.window: item.player for item in
+                          self.system.loading_windows(True)}, {20: True, 30: False})
 
     def test_game_ignores_the_launcher_and_steam(self):
         self.open_windows()
@@ -382,6 +389,33 @@ class ImageTests(SystemTestCase):
         for _ in module.FPS_LIMITS:
             self.system.next_fps_limit()
         self.assertEqual([item[-1] for item in self.commands], ["30", "40", "60", "90", "120", "0"])
+
+    def test_only_limits_that_the_screen_can_keep_are_offered(self):
+        """A 60 Hz Gamescope prende 40 e lascia 60: misurato, non si propone."""
+        for refresh, limits in ((60, (0, 30, 60)), (120, (0, 30, 40, 60, 120)),
+                                (144, (0, 24, 36, 48, 72, 144)), (165, (0, 27, 41, 55, 82, 165))):
+            self.system.x11.values["GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"] = [refresh]
+            self.assertEqual(self.system.fps_limits(), limits)
+            self.assertTrue(all(refresh // (refresh // limit) == limit for limit in limits if limit))
+        self.system.x11.values["GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK"] = [60]
+        for wanted, kept in ((40, 60), (30, 30), (120, 60), (0, 0)):
+            self.system.set_fps_limit(wanted)
+            self.assertEqual(self.system.fps_limit, kept)
+
+    def test_a_limit_that_is_not_remembered_ends_with_its_game(self):
+        process = self.start_process()
+        self.open_windows((20, process.pid, "Gioco"))
+        self.system.set_fps_limit(30)
+        self.system.watch()
+        self.open_windows()
+        self.system.watch()                         # solo un cambio di finestra
+        self.open_windows((20, process.pid, "Gioco"))
+        self.system.watch()
+        self.assertEqual(self.system.fps_limit, 30)
+        self.open_windows()
+        for _ in range(5):
+            self.system.watch()
+        self.assertEqual(self.system.fps_limit, 0)
 
     def test_settings_are_remembered_per_game_and_removed_when_it_ends(self):
         process = self.start_process()

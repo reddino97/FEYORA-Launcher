@@ -34,6 +34,7 @@ import image_search
 import installs
 import desktop_apps
 import game_mode
+import helper_devices
 import helper_firewall
 import helper_page
 import host
@@ -50,8 +51,9 @@ import launch_state
 import nexus_core
 if sys.platform.startswith("linux"):
     import launchers
+    import system_setup
 else:
-    launchers = None
+    launchers = system_setup = None
 import playtime_tracker
 import prism_local
 import proton_tools
@@ -144,8 +146,9 @@ DEFAULT_DATA = {
         "discord_presence": False,
         "discord_autostart": False,
         "onboarding_version": "",
+        "setup_step": "",
         "store_country": "IT",
-        "store_enabled": {"steam": True, "epic": True, "xbox": True},
+        "store_enabled": {"steam": True, "epic": True, "xbox": True, "instant": True},
         "store_favorites": [],
         "sgdb_key": "",
         "itad_key": "",
@@ -539,6 +542,7 @@ async def lifespan(app: FastAPI):
     memory_manager.start()
     threading.Thread(target=_start_discord, name="FeyoraDiscordStart", daemon=True).start()
     nexus_core.start()
+    threading.Thread(target=_helper_resume, name="FeyoraHelper", daemon=True).start()
     print(f"Startup complete: {len(cached_games)} games detected.")
     try:
         yield
@@ -552,7 +556,8 @@ app = FastAPI(title="FEYORA Launcher", version="2.5.0", lifespan=lifespan)
 @app.middleware("http")
 async def track_download(request: Request, call_next):
     tracked = {"/api/emu/install", "/api/emu/update", "/api/system/update-components",
-               "/api/system/update-start", "/api/proton/install", "/api/launcher/install"}
+               "/api/system/update-start", "/api/proton/install", "/api/launcher/install",
+               "/api/setup/install"}
     key = request.headers.get("X-Feyora-Download", "")
     if request.method != "POST" or request.url.path not in tracked or not re.fullmatch(r"[a-zA-Z0-9-]{16,64}", key):
         return await call_next(request)
@@ -2067,6 +2072,8 @@ def emulator_update(payload: Optional[Dict[str, Any]] = None):
 
 _steam_setup_lock = threading.RLock()
 _steam_setup = None
+_helper_running = None      # il server per il telefono; la sessione e' _steam_setup
+_helper_closing = None      # il suo thread, mentre finisce
 HELPER_IDLE_SECONDS, HELPER_MAX_SECONDS = 600, 4 * 3600
 HELPER_PHOTOS = 60      # le piu' recenti: il telefono le mostra tutte in una pagina
 
@@ -2153,10 +2160,9 @@ def _steam_pair_origin_allowed(origin, pair, *, method="", path=""):
         return True
     try:
         received = urllib.parse.urlsplit(origin)
-        expected = urllib.parse.urlsplit(pair["base_url"])
-        matches = (received.scheme == expected.scheme
-                   and received.hostname == expected.hostname
-                   and received.port == expected.port
+        expected = [urllib.parse.urlsplit(url) for url in (pair["base_url"], *pair.get("other_urls", ()))]
+        matches = (any(received.scheme == base.scheme and received.hostname == base.hostname
+                       and received.port == base.port for base in expected)
                    and received.username is None and received.password is None
                    and received.path in ("", "/")
                    and not received.query and not received.fragment)
@@ -2281,7 +2287,7 @@ def _windows_remote_input(event):
                 user32.keybd_event(0xE7, unit, 0x0006, 0)  # Unicode key-up
 
 
-def _steam_pair_stop(token=None):
+def _steam_pair_stop(token=None, close=True):
     global _steam_setup
     with _steam_setup_lock:
         pair = _steam_setup
@@ -2291,10 +2297,8 @@ def _steam_pair_stop(token=None):
         was_remote, pair["remote_enabled"] = pair.get("remote_enabled"), False
     if was_remote:
         _remote_stop()
-    # Il socket lo chiude il server mentre finisce: chiuderlo da qui lo farebbe fallire.
-    pair["server"].should_exit = True
-    if not pair["thread"].is_alive():
-        pair["socket"].close()
+    if close and not helper_devices.count():      # i telefoni gia' collegati devono poter rientrare
+        _helper_close()
 
 
 def _helper_touch(pair):
@@ -2317,6 +2321,7 @@ def _helper_expire(token):
     timer.start()
 
 
+HELPER_OPEN_PATHS = {"/", "/icon.png", "/ping", "/app/nonce", "/app/enter", "/app/forget"}
 steam_pair_app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -2328,31 +2333,92 @@ async def steam_pair_error(request: Request, exc: HTTPException):
 
 @steam_pair_app.middleware("http")
 async def steam_pair_guard(request: Request, call_next):
-    token = request.url.path.rsplit("/", 1)[-1]
-    pair = _steam_pair_is_current(token)
-    if not pair:
-        return JSONResponse({"detail": translations.error("Sessione QR scaduta o non valida.", translations.language(request.headers.get("accept-language", "it")))}, status_code=404)
-    host = request.headers.get("host", "").lower()
-    if host != f"{pair['ip']}:{pair['port']}".lower():
+    place = _helper_place()
+    if not place:
+        return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+    if f"http://{request.headers.get('host', '').lower()}" not in place["urls"]:
         return JSONResponse({"detail": "Forbidden host"}, status_code=403)
     client_ip = request.client.host if request.client else ""
     try:
-        if ipaddress.ip_address(client_ip) not in pair["network"]:
+        if ipaddress.ip_address(client_ip) not in place["network"]:
             return JSONResponse({"detail": "Accesso consentito solo dalla rete locale."}, status_code=403)
     except ValueError:
         return JSONResponse({"detail": "Forbidden client"}, status_code=403)
-    origin = request.headers.get("origin")
-    if not _steam_pair_origin_allowed(
-            origin, pair, method=request.method, path=request.url.path):
-        return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
-    _helper_touch(pair)
-    response = await call_next(request)
+    origin, path, language = (request.headers.get("origin"), request.url.path,
+                              request.headers.get("accept-language", "it"))
+    if path in HELPER_OPEN_PATHS:       # senza dati: qui il telefono dimostra chi e'
+        response = await call_next(request)
+        if path == "/ping" and origin in place["urls"]:
+            response.headers["Access-Control-Allow-Origin"] = origin
+    else:
+        pair = _steam_pair_is_current(path.rsplit("/", 1)[-1])
+        if pair:
+            if not _steam_pair_origin_allowed(origin, {**pair, "base_url": place["urls"][0], "other_urls": place["urls"][1:]},
+                                              method=request.method, path=path):
+                return JSONResponse({"detail": "Forbidden origin"}, status_code=403)
+            _helper_touch(pair)
+            response = await call_next(request)
+        elif request.method == "GET" and path.startswith("/connect/"):
+            response = HTMLResponse(_helper_door(language), status_code=404)
+        else:
+            response = JSONResponse({"detail": translations.error(
+                "Sessione QR scaduta o non valida.", translations.language(language))}, status_code=404)
     response.headers["Cache-Control"] = "no-store, max-age=0"
     response.headers["Pragma"] = "no-cache"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src data:; form-action 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src data:; form-action 'self'; connect-src " + " ".join(("'self'", *place["urls"])) + "; base-uri 'none'; frame-ancestors 'none'"
     return response
+
+
+def _helper_door(language):
+    return helper_page.door(language, _settings_with_defaults(load_data()).get("accent"))
+
+
+@steam_pair_app.get("/")
+def helper_home(request: Request):
+    """L'indirizzo che resta sul telefono: da qui rientra da solo."""
+    return HTMLResponse(_helper_door(request.headers.get("accept-language", "it")))
+
+
+@steam_pair_app.get("/icon.png")
+def helper_icon():
+    return FileResponse(os.path.join(paths.STATIC_DIR, "logo-192.png"), media_type="image/png")
+
+
+@steam_pair_app.get("/ping")
+def helper_ping():
+    return {"id": helper_devices.install_id()}
+
+
+@steam_pair_app.post("/app/nonce")
+def helper_nonce():
+    return {"nonce": helper_devices.challenge()}
+
+
+def _helper_known(payload):
+    device, nonce, answer = (str(payload.get(name) or "")[:128] for name in ("id", "nonce", "proof"))
+    if not helper_devices.enter(device, nonce, answer):
+        raise HTTPException(status_code=403, detail="Sessione Helper scaduta.")
+    return device
+
+
+@steam_pair_app.post("/app/enter")
+def helper_enter(payload: Dict[str, Any] = Body(...)):
+    """Un telefono conosciuto riceve la sessione aperta, o una nuova."""
+    _helper_known(payload)
+    return {"token": _helper_session()["token"]}
+
+
+@steam_pair_app.post("/app/forget")
+def helper_forget(payload: Dict[str, Any] = Body(...)):
+    helper_devices.forget(_helper_known(payload))
+    return {"ok": True}
+
+
+@steam_pair_app.get("/session/check/{token}")
+def helper_session_check(token: str):
+    return {"ok": True}
 
 
 @steam_pair_app.post("/remote/enable/{token}")
@@ -2447,7 +2513,8 @@ def _feyora_helper_page(token, language="it", message="", epic_login_url="", fai
         remote_available=_remote_available(), section=pair.get("section", ""),
         message=translations.error(message, translations.language(language)),
         failed=failed, epic_login_url=epic_login_url,
-        photos=screenshots.listing()[:HELPER_PHOTOS])
+        photos=screenshots.listing()[:HELPER_PHOTOS], install=helper_devices.install_id(),
+        local=next(iter((_helper_place() or {"urls": ()})["urls"][1:]), ""))
 
 
 @steam_pair_app.get("/photo/{name}/{token}")
@@ -2869,9 +2936,9 @@ async def steam_pair_save_key(token: str, request: Request):
     return RedirectResponse(f"/connect/{token}", status_code=303)
 
 
-def _helper_socket():
+def _helper_socket(fixed=False):
     """Sempre la stessa porta, cosi' basta aprirla una volta nel firewall; se occupata, un'altra."""
-    for port in (helper_firewall.PORT, 0):
+    for port in (helper_firewall.PORT,) if fixed else (helper_firewall.PORT, 0):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if os.name != "nt":     # su Windows permetterebbe a un altro programma di prendersela
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -2881,12 +2948,85 @@ def _helper_socket():
             return sock
         except OSError:
             sock.close()
-            if not port:
+            if fixed or not port:
                 raise
 
 
+def _helper_place():
+    """Dove risponde il server: rete di casa e indirizzi, il nome .local per ultimo. None se e' chiuso.
+
+    L'indirizzo del PC puo' cambiare mentre FEYORA e' aperto: si rilegge ogni pochi secondi.
+    """
+    with _steam_setup_lock:
+        running = _helper_running
+        if not running:
+            return None
+        if time.monotonic() - running["checked"] > 5:
+            running["ip"], running["network"] = _steam_lan_address()
+            running["checked"] = time.monotonic()
+        if not running["ip"]:
+            return None
+        name = socket.gethostname().split(".")[0].lower()
+        names = [running["ip"]] + ([f"{name}.local"] if re.fullmatch(r"[a-z0-9-]{1,63}", name)
+                                   and name != "localhost" else [])
+        return {**running, "urls": [f"http://{item}:{running['port']}" for item in names]}
+
+
+def _helper_listen(fixed=False):
+    """Accende il server per il telefono, se e' spento."""
+    global _helper_running
+    if _helper_closing:
+        _helper_closing.join(timeout=3)     # libera la porta, che va riusata
+    with _steam_setup_lock:
+        if _helper_running and _helper_running["thread"].is_alive():
+            return
+        sock = _helper_socket(fixed)
+        port = sock.getsockname()[1]
+        web = uvicorn.Server(uvicorn.Config(
+            steam_pair_app, host="0.0.0.0", port=port, log_config=None, log_level="warning",
+            access_log=False, http="h11", ws="none", lifespan="off"))
+        thread = threading.Thread(target=web.run, kwargs={"sockets": [sock]}, daemon=True)
+        running = {"server": web, "thread": thread, "socket": sock, "port": port,
+                   "ip": "", "network": None, "checked": float("-inf")}
+        thread.start()
+        _helper_running = running
+    deadline = time.time() + 5
+    while not web.started and thread.is_alive() and time.time() < deadline:
+        time.sleep(0.025)
+    if not web.started:
+        _helper_close()
+        raise OSError("server non partito")
+
+
+def _helper_close():
+    global _helper_running, _helper_closing
+    with _steam_setup_lock:
+        running, _helper_running = _helper_running, None
+        if not running:
+            return
+        _helper_closing = running["thread"]
+    # Il socket lo chiude il server mentre finisce: chiuderlo da qui lo farebbe fallire.
+    running["server"].should_exit = True
+    if not running["thread"].is_alive():
+        running["socket"].close()
+
+
+def _helper_resume():
+    """All'accensione: se un telefono e' gia' collegato, deve poter rientrare senza il QR."""
+    for _ in range(6):
+        if not helper_devices.count():
+            return
+        try:
+            _helper_listen(fixed=True)      # il telefono conosce solo questa porta
+            return
+        except OSError:                     # il FEYORA di prima si sta ancora chiudendo
+            time.sleep(5)
+    logging.warning("FEYORA Helper: la porta %s e' occupata, i telefoni non possono rientrare",
+                    helper_firewall.PORT)
+
+
 def _helper_answer(pair):
-    url = f"{pair['base_url']}/connect/{pair['token']}"
+    url = f"{pair['base_url']}/connect/{pair['token']}#{helper_devices.offer()}"
     qr = segno.make(url)
     return {"ok": True, "url": url,
             "qr_data_uri": qr.png_data_uri(scale=10, border=4, dark="#111827", light="#ffffff"),
@@ -2894,56 +3034,50 @@ def _helper_answer(pair):
             "firewall": bool(helper_firewall.blocker(pair["port"], pair["network"]))}
 
 
-@app.post("/api/steam/setup/start")
-def steam_setup_start(payload: Dict[str, Any] = Body(default={})):
-    """Apre FEYORA Helper, o ritrova la sessione aperta: il QR gia' scansionato resta valido."""
+def _helper_session(section=None):
+    """La sessione aperta, o una nuova. section: la scheda chiesta dal PC."""
     global _steam_setup
-    section = str(payload.get("section") or "")
-    ip, network = _steam_lan_address()
-    if not ip:
-        raise HTTPException(status_code=503, detail="Nessun indirizzo IPv4 locale disponibile. Collega il PC alla stessa rete del telefono.")
     with _steam_setup_lock:
         active = _steam_setup
-        if (active and active["ip"] == ip and active["status"] != "complete"
+        place = _helper_place()
+        if (active and place and active["ip"] == place["ip"] and active["status"] != "complete"
                 and active["expires"] - time.time() > 120):
-            active["section"] = section
-            return _helper_answer(active)
+            if section is not None:
+                active["section"] = section
+            return active
     if active:
-        _steam_pair_stop(active["token"])
-        active["thread"].join(timeout=3)    # libera la porta, che va riusata
-    token = secrets.token_urlsafe(32)
-    try:
-        sock = _helper_socket()
-    except OSError as exc:
-        raise HTTPException(status_code=503, detail=f"Non posso aprire una porta temporanea sulla rete locale: {exc}")
-    port = sock.getsockname()[1]
-    base_url = f"http://{ip}:{port}"
-    config = uvicorn.Config(steam_pair_app, host="0.0.0.0", port=port, log_config=None,
-                            log_level="warning", access_log=False, http="h11", ws="none", lifespan="off")
-    pair_server = uvicorn.Server(config)
+        _steam_pair_stop(active["token"], close=False)
+    _helper_listen()
+    place = _helper_place()
+    if not place:
+        raise OSError("rete non disponibile")
     saved_settings = _settings_with_defaults(load_data())
     now = time.time()
-    pair = {"token": token, "ip": ip, "network": network, "port": port, "base_url": base_url,
+    pair = {"token": secrets.token_urlsafe(32), "ip": place["ip"], "network": place["network"],
+            "port": place["port"], "base_url": place["urls"][0],
             "started": now, "expires": now + HELPER_IDLE_SECONDS, "status": "waiting",
-            "steam_id": "", "nonces": set(), "seen": False, "section": section,
+            "steam_id": "", "nonces": set(), "seen": False, "section": section or "",
             "remote_enabled": False,
             "remote_window_started": time.monotonic(), "remote_request_count": 0,
             "existing_accounts": {"steam": bool(saved_settings.get("steam_id")
                                                 and saved_settings.get("steam_web_api_key"))},
-            "key_attempts": 0, "completed_at": 0, "server": pair_server, "socket": sock}
-    thread = pair["thread"] = threading.Thread(
-        target=pair_server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
+            "key_attempts": 0, "completed_at": 0}
     with _steam_setup_lock:
         _steam_setup = pair
-    deadline = time.time() + 5
-    while not pair_server.started and thread.is_alive() and time.time() < deadline:
-        time.sleep(0.025)
-    if not pair_server.started:
-        _steam_pair_stop(token)
-        raise HTTPException(status_code=503, detail="FEYORA Helper non è partito. Controlla le autorizzazioni di rete e riprova.")
-    _helper_expire(token)
-    return _helper_answer(pair)
+    _helper_expire(pair["token"])
+    return pair
+
+
+@app.post("/api/steam/setup/start")
+def steam_setup_start(payload: Dict[str, Any] = Body(default={})):
+    """Apre FEYORA Helper, o ritrova la sessione aperta: il QR gia' scansionato resta valido."""
+    if not _steam_lan_address()[0]:
+        raise HTTPException(status_code=503, detail="Nessun indirizzo IPv4 locale disponibile. Collega il PC alla stessa rete del telefono.")
+    try:
+        return _helper_answer(_helper_session(str(payload.get("section") or "")))
+    except OSError as exc:
+        logging.warning("FEYORA Helper non avviato: %s", exc)
+        raise HTTPException(status_code=503, detail="FEYORA Helper non è partito. Controlla le autorizzazioni di rete e riprova.") from exc
 
 
 @app.get("/api/steam/setup/status")
@@ -2951,8 +3085,8 @@ def steam_setup_status():
     with _steam_setup_lock:
         pair = _steam_setup
         if not pair:
-            return {"status": "stopped"}
-        return {"status": pair["status"], "seen": pair["seen"], "restored": pair.get("restored", 0),
+            return {"status": "stopped", "paired": helper_devices.count()}
+        return {"status": pair["status"], "paired": helper_devices.count(), "session": pair["started"], "seen": pair["seen"], "restored": pair.get("restored", 0),
                 "roms": pair.get("roms", 0), "system_files": pair.get("system_files", 0),
                 "expires_in": max(0, int(pair["expires"] - time.time()))}
 
@@ -3016,11 +3150,23 @@ def _steam_setup_apply_key(pair, key):
 @app.post("/api/steam/setup/stop")
 def steam_setup_stop():
     """Chiusa la finestra del QR: se un telefono e' collegato, continua a usare la pagina."""
+    helper_devices.withdraw()
     with _steam_setup_lock:
         kept = bool(_steam_setup and _steam_setup["seen"] and _steam_setup["status"] != "complete")
     if not kept:
         _steam_pair_stop()
     return {"ok": True, "kept": kept}
+
+
+@app.post("/api/helper/forget")
+def helper_forget_all():
+    """Scollega ogni telefono: per rientrare servira' di nuovo il QR."""
+    helper_devices.forget()
+    helper_devices.withdraw()
+    _steam_pair_stop()
+    _helper_close()
+    return {"ok": True}
+
 
 @app.get("/api/steam/library")
 def steam_library():
@@ -3473,7 +3619,7 @@ def _prism_launch(game, wanted):
 def _tell_overlay(event):
     """Falso se non c'e'. "quiet": un client si apre nascosto e deve restarlo; "launch": parte un gioco, e l'overlay, che vede le finestre e i
     fotogrammi, tiene dietro i client; "app": parte un programma; "client": se ne apre uno per
-    installare; "player": si vuole il lettore musicale."""
+    installare; "player": si apre il lettore musicale, dietro."""
     if sys.platform.startswith("linux") and hud_controller and hud_controller.has_overlay():
         try:
             hud_controller.remote({"type": event})
@@ -4112,7 +4258,7 @@ async def media_control(payload: Dict[str, Any] = Body(...)):
 OPEN_HOSTS = {
     "store.steampowered.com", "steamcommunity.com",
     "store.epicgames.com", "epicgames.com", "www.epicgames.com",
-    "xbox.com", "www.xbox.com",
+    "xbox.com", "www.xbox.com", "www.instant-gaming.com",
     "microsoft.com", "www.microsoft.com", "apps.microsoft.com",
     "discord.com",
 }
@@ -4153,6 +4299,82 @@ def launchers_state(check: bool = False, force: bool = False):
     if check:
         launchers.check_updates(force)
     return {"launchers": launchers.state()}
+
+
+# ---------------------------------------------------------------- configurazione iniziale (Linux)
+def _setup(action, *arguments):
+    if not system_setup:
+        raise HTTPException(status_code=404, detail="unsupported")
+    try:
+        return action(*arguments)
+    except (system_setup.SetupError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, system_setup.SetupError) else "failed"
+        raise HTTPException(status_code=409, detail=detail) from exc
+
+
+@app.get("/api/setup/clock")
+def setup_clock():
+    return _setup(lambda: {**system_setup.clock(), "zones": system_setup.zones()})
+
+
+@app.post("/api/setup/clock")
+def set_setup_clock(payload: Dict[str, Any] = Body(...)):
+    """zone, auto, moment ("2027-01-31 20:45"): il sistema chiede la password una volta sola."""
+    return _setup(lambda: system_setup.set_clock(payload.get("zone"), payload.get("auto"), payload.get("moment")))
+
+
+@app.get("/api/setup/keyboard")
+def setup_keyboard():
+    return _setup(lambda: system_setup.keyboard())
+
+
+@app.post("/api/setup/keyboard")
+def set_setup_keyboard(payload: Dict[str, Any] = Body(...)):
+    """Vale dalla prossima apertura: Gamescope legge la tastiera soltanto quando parte."""
+    _setup(lambda: system_setup.set_keyboard(str(payload.get("layout") or "")))
+    return {"ok": True}
+
+
+@app.get("/api/setup/stores")
+def setup_stores():
+    signed = _setup(lambda: system_setup.signed_in())
+    return {"stores": [{**row, "signed": row["installed"] and signed[row["id"]]} for row in launchers.state()]}
+
+
+@app.get("/api/setup/install")
+def setup_install_state():
+    return {"started": _setup(lambda: system_setup.package_work_started())}
+
+
+@app.post("/api/setup/install")
+def setup_install(payload: Dict[str, Any] = Body(...)):
+    """Steam ed Epic insieme, con una sola password."""
+    if not launchers:
+        raise HTTPException(status_code=404, detail="unsupported")
+    try:
+        launchers.install_all([str(key) for key in payload.get("stores") or []])
+    except (launchers.LauncherError, OSError) as exc:
+        detail = str(exc) if isinstance(exc, launchers.LauncherError) else "failed"
+        raise HTTPException(status_code=409, detail=detail) from exc
+    return {"ok": True}
+
+
+@app.post("/api/setup/signin")
+def setup_signin(payload: Dict[str, Any] = Body(...)):
+    """Apre il client: l'accesso si fa nella sua finestra, FEYORA non lo vede."""
+    store_key = str(payload.get("store") or "")
+    program = launchers.program(store_key) if launchers and store_key in launchers.CLIENTS else None
+    if not program:
+        raise HTTPException(status_code=409, detail="failed")
+    if store_key == "nexus":
+        nexus_core.release()
+    _tell_overlay("client")
+    try:
+        host.popen([program], close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail="failed") from exc
+    return {"ok": True}
 
 
 @app.get("/api/discord")
@@ -4218,6 +4440,15 @@ def discord_social_disconnect():
     discord_social.sign_out()
     return {"ok": True}
 
+def _spotify_is_open():
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        return any("spotify" in item["bus"].lower() for item in _linux_media()[0].open_players())
+    except Exception:       # senza D-Bus non si sa: lo si apre
+        return False
+
+
 @app.post("/api/open")
 def open_external(payload: Dict[str, Any] = Body(...)):
     """Apre Spotify, il browser o la pagina di uno store (solo target/host in whitelist)."""
@@ -4236,7 +4467,9 @@ def open_external(payload: Dict[str, Any] = Body(...)):
         return {"ok": False}
     try:
         if payload.get("target") == "spotify" and _tell_overlay("player"):
-            return {"ok": True}     # si apre dentro FEYORA, dove il controller arriva
+            return {"ok": True}     # si apre dietro a FEYORA, e l'overlay lo dice
+        if payload.get("target") == "spotify" and _spotify_is_open():
+            return {"ok": True}     # riaprirlo lo porterebbe davanti
         _open_uri(uri, foreground=payload.get("target") != "spotify")
         return {"ok": True}
     except Exception:
@@ -4246,7 +4479,8 @@ def _buy_uri(shop, url):
     """Dove si compra: il client di Steam se c'e', altrimenti la pagina ufficiale nel browser."""
     parts = urllib.parse.urlsplit(str(url or ""))
     hosts = {"steam": ("store.steampowered.com",), "epic": ("store.epicgames.com",),
-             "xbox": ("www.xbox.com", "www.microsoft.com", "apps.microsoft.com")}
+             "xbox": ("www.xbox.com", "www.microsoft.com", "apps.microsoft.com"),
+             "instant": ("www.instant-gaming.com",)}
     if parts.scheme != "https" or (parts.hostname or "").lower() not in hosts.get(shop, ()):
         return None
     found = re.match(r"/app/(\d+)", parts.path) if shop == "steam" else None
@@ -4547,7 +4781,36 @@ def system_info():
             "autostart_supported": bool(_winreg and sys.platform == "win32"),
             "legacy": session.legacy(),
             "gamemode": "active" if game_mode.active()
-                        else "available" if game_mode.available() else ""}
+                        else "available" if game_mode.available() else "",
+            **_boot_state()}
+
+
+def _boot_state():
+    """boot: "on", "off", oppure vuoto se questo computer non si puo' accendere in FEYORA."""
+    if not sys.platform.startswith("linux"):
+        return {"boot": "", "next_boot": ""}
+    try:
+        state = "on" if game_mode.boots() else "off" if game_mode.boot_available() else ""
+    except game_mode.GameModeError:
+        state = ""
+    return {"boot": state, "next_boot": game_mode.next_boot() if state == "on" else ""}
+
+
+@app.post("/api/gamemode/boot")
+def set_game_mode_boot(payload: Dict[str, Any] = Body(...)):
+    """enabled: accendere il computer in FEYORA; next: "gnome" per la sola prossima volta."""
+    try:
+        if "enabled" in payload:
+            game_mode.set_boot(bool(payload["enabled"]))
+        elif payload.get("next") in ("", "gnome") and game_mode.boots():
+            game_mode.next_boot(payload["next"])
+        else:
+            raise game_mode.GameModeError("gamemode_failed")
+    except game_mode.GameModeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail="gamemode_failed") from exc
+    return _boot_state()
 
 
 @app.post("/api/gamemode/enter")
@@ -4935,7 +5198,7 @@ def reset_settings():
             hud_controller.set_enabled(False)
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-    for k in ("sgdb_key", "itad_key", "steam_web_api_key", "steam_id", "nick", "onboarding_version"):      # chiavi, nome profilo e onboarding si conservano
+    for k in ("sgdb_key", "itad_key", "steam_web_api_key", "steam_id", "nick", "onboarding_version", "setup_step"):      # chiavi, nome profilo e onboarding si conservano
         if old.get(k):
             fresh[k] = old[k]
     data["settings"] = fresh

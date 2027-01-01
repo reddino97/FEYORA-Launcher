@@ -310,6 +310,7 @@ class PolkitAgent:
 
     Vale per i programmi della sessione di FEYORA. Quelli aperti dal Flatpak in modalita' gioco
     per polkit sono del desktop, e li' risponde GNOME: per i comandi di FEYORA stessa c'e' run().
+    Se GNOME non c'e' (session.alone) la sessione e' una sola e risponde sempre FEYORA.
     """
 
     NAME, AUTHORITY = "org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority"
@@ -379,7 +380,7 @@ class PolkitAgent:
     def _register(self, bus, _name, owner: str) -> None:
         from gi.repository import GLib
         self._polkit = owner
-        if host.SANDBOXED and not session.legacy():
+        if host.SANDBOXED and not session.alone():
             return      # la sandbox e' della sessione del desktop: polkit rifiuterebbe
 
         def done(_bus, result):

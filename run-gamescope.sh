@@ -64,6 +64,14 @@ else
   fi
 fi
 
+# Gamescope non eredita la tastiera del desktop: senza dirlo, sarebbe sempre quella americana.
+if [[ -z "${XKB_DEFAULT_LAYOUT:-}" ]]; then
+  read -r LAYOUT VARIANT <<< "$(sh "$ROOT/linux_session/keyboard.sh")" || true
+  if [[ -n "${LAYOUT:-}" ]]; then
+    export XKB_DEFAULT_LAYOUT="$LAYOUT" XKB_DEFAULT_VARIANT="${VARIANT:-}"
+  fi
+fi
+
 export FEYORA_GAMESCOPE_SESSION=1
 if [[ -z "${FEYORA_APPIMAGE_EXECUTABLE:-}" ]]; then
   export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
@@ -94,6 +102,13 @@ if [[ "$ENABLE_VULKAN_HUD" != "1" && -n "$ORIGINAL_LD_PRELOAD" ]]; then
   CHILD_ENV+=("LD_PRELOAD=$ORIGINAL_LD_PRELOAD")
 fi
 CHILD_ENV+=("FEYORA_GAMESCOPE_HUD_LAYER=$ENABLE_VULKAN_HUD")
+
+if [[ "${FEYORA_GAMEMODE_ALONE:-0}" == "1" ]]; then
+  # Senza GNOME: portali e portachiavi, che avvia il sistema, devono aprirsi qui dentro.
+  # shellcheck disable=SC2016
+  CHILD_ENV+=(sh -c 'dbus-update-activation-environment --systemd DISPLAY WAYLAND_DISPLAY \
+    XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID; exec "$@"' sh)
+fi
 
 trap 'rm -f -- "$FEYORA_HUD_STATE_PATH"' EXIT
 gamescope --backend "$GAMESCOPE_BACKEND" "${SCREEN[@]}" -- \

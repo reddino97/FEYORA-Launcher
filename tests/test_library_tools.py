@@ -169,7 +169,11 @@ class StoreTests(unittest.TestCase):
         if command[0] == "pgrep":       # per Nexus si guarda anche la riga di comando
             found = f"7 /usr/bin/{command[-1]}\n8 x --rust-core y\n" if command[-1] in self.running else "8 x --rust-core y\n"
             return subprocess.CompletedProcess(command, 0, found)
-        self.assertEqual(os.path.basename(command[-1]), "close-steam.sh")
+        self.assertEqual(os.path.basename(command[1]), "close-steam.sh")
+        if command[2] == "check":
+            return subprocess.CompletedProcess(command, 0 if "steam" in self.running else 1)
+        if "steam" in self.running and not self.steam_obeys:
+            return subprocess.CompletedProcess(command, 1)
         if self.steam_obeys:
             self.running.clear()
         return subprocess.CompletedProcess(command, 0)
@@ -238,14 +242,16 @@ class StoreTests(unittest.TestCase):
                 with self.subTest(category=category, close=close), \
                      self.assertRaisesRegex(options.OptionsError, "closed_only"):
                     self.apply({"category": category, **extra}, {"log": True}, close=close)
-        self.assertFalse([call for call in self.commands.call_args_list if call.args[0][0] != "pgrep"])
+        self.assertFalse([call for call in self.commands.call_args_list if call.args[0][0] != "pgrep"
+                          and call.args[0][-1] != "check"])
         self.assertEqual(self.text(self.user), LOCAL)
 
     def test_steam_is_closed_only_with_consent_and_never_during_a_game(self):
         game, name = {"category": "steam", "appid": 10}, options.CLIENTS["steam"][1]
         self.running = {name}
         self.assertTrue(self.apply(game, {"log": True}, close=True)["toggles"]["log"])
-        self.commands.assert_called_once()
+        closing = [call for call in self.commands.call_args_list if call.args[0][-1] != "check"]
+        self.assertEqual(len(closing), 1)
         self.running = {name, "[S]teamLaunch AppId="}
         with self.assertRaisesRegex(options.OptionsError, "playing"):
             self.apply(game, {"log": False}, close=True)
@@ -503,9 +509,10 @@ class InstalledGamesTests(unittest.TestCase):
 
 
 class OverlayRequestsTests(unittest.TestCase):
-    def test_spotify_opens_inside_feyora_when_the_overlay_is_there(self):
-        overlay = MagicMock()
-        with patch.object(server, "hud_controller", overlay), \
+    def test_spotify_opens_behind_feyora_when_the_overlay_is_there(self):
+        overlay, players = MagicMock(), MagicMock()
+        players.open_players.return_value = []
+        with patch.object(server, "_linux_media", return_value=(players, None)), patch.object(server, "hud_controller", overlay), \
                 patch.object(server.sys, "platform", "linux"), \
                 patch.object(server, "_open_uri") as open_uri:
             self.assertEqual(server.open_external({"target": "spotify"}), {"ok": True})
@@ -514,6 +521,9 @@ class OverlayRequestsTests(unittest.TestCase):
             overlay.has_overlay.return_value = False
             self.assertEqual(server.open_external({"target": "spotify"}), {"ok": True})
             open_uri.assert_called_once_with("spotify:", foreground=False)
+            players.open_players.return_value = [{"bus": "org.mpris.MediaPlayer2.spotify"}]
+            self.assertEqual(server.open_external({"target": "spotify"}), {"ok": True})
+            open_uri.assert_called_once()       # gia' aperto: non deve venire davanti
 
 
 if __name__ == "__main__":

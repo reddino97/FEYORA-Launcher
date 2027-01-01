@@ -47,7 +47,7 @@ def _quoted(text: str) -> str:
 
 def prepare() -> None:
     """Da chiamare subito prima del riavvio. Un errore non deve impedirlo."""
-    if session.alone():     # la schermata di accesso riapre gia' la sessione FEYORA
+    if session.alone() or game_mode.boots():    # FEYORA si riapre gia' da sola
         return
     path = _path()
     script = f"rm -f -- {shlex.quote(path)}; exec {shlex.join(_command())}"

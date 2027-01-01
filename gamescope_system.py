@@ -90,6 +90,7 @@ class GameSystem:
         self.settings_path = settings_path
         self.remembered = self._load_remembered()
         self._applied_to = ""
+        self._without_game = 0
         self.launcher_pid = launcher_pid or host.pid(os.getppid())
         self.launcher_window = 0
         self.run_as_admin = None    # in modalita' gioco la password la chiede FEYORA
@@ -158,27 +159,24 @@ class GameSystem:
             self.x11.window_class(window).split("\0"))
 
     def is_player(self, window: int) -> bool:
-        return self.players.owns(self.x11.window_class(window))
+        kind = self.x11.window_class(window)
+        return self.players.owns(kind) or "zenity" in kind.lower().split("\0") and (
+            "spotify" in self.x11.title(window).lower())    # spotify-launcher che lo scarica
 
     def player_in_front(self) -> bool:
         front = self.windows.front()
         return bool(front) and self.is_player(front)
 
-    def show_player(self, key: str) -> bool:
-        """Porta davanti il lettore; falso se si sta ancora aprendo."""
+    def start_player(self, key: str) -> str:
+        """Apre il lettore; "here" o "desktop" se c'era gia', e allora non lo si tocca."""
         player, names = self.players.find(key), self.players.names(key)
-        if player and names and self.players.on_desktop(player):
-            self.players.leave_desktop(player)
-            player = None
-        window = next((window for window, _pid in self.windows.known() if not names.isdisjoint(
-            self.x11.window_class(window).split("\0"))), 0)
-        if window:
-            return self.windows.show(window)
-        if player:                  # ridotto a icona, o un browser rimasto sul desktop
-            self.players.raise_window(player)
-        else:
-            self.players.launch(key)
-        return False
+        if any(not names.isdisjoint(self.x11.window_class(window).lower().split("\0"))
+               for window, _pid in self.windows.known()):
+            return "here"
+        if player:
+            return "desktop" if self.players.on_desktop(player) else "here"
+        self.players.launch(key)
+        return ""
 
     def loading_windows(self, everything: bool = False) -> list[LoadingWindow]:
         """Tutte tranne FEYORA e il suo overlay, dalla piu' recente. Discord e la musica, che
@@ -196,7 +194,8 @@ class GameSystem:
             big = width >= min(wide * .5, 1200) and height >= min(tall * .5, 680)
             found.append(LoadingWindow(
                 window, pid, big or self.x11.title(window).startswith("Minecraft"),
-                self._is_client(window, pid), self.windows.is_hidden(window)))
+                self._is_client(window, pid), self.windows.is_hidden(window),
+                self.is_player(window)))
         return found
 
     def game_started(self, sure: bool) -> bool:
@@ -265,7 +264,8 @@ class GameSystem:
         """Da chiamare ogni secondo: segue l'apertura e la chiusura delle finestre."""
         self._windows()
         self.windows.follow()
-        if self.remembered or self._applied_to:
+        if (self.remembered or self._applied_to
+                or any(getattr(self, name) != value for name, value in IMAGE_DEFAULTS.items())):
             self._apply_remembered(self.game())
 
     def close_game(self) -> None:
@@ -640,10 +640,21 @@ class GameSystem:
         return enabled
 
     # ------------------------------------------------------------ immagine
+    def fps_limits(self) -> tuple[int, ...]:
+        """Gamescope sa solo dividere la frequenza dello schermo: a 60 Hz un limite di 40 resta 60.
+        Si offrono quindi i valori che mantiene davvero."""
+        refresh = next(iter(self.x11.cardinals("GAMESCOPE_DISPLAY_REFRESH_RATE_FEEDBACK")), 0)
+        if refresh < 24:
+            return FPS_LIMITS
+        return (0, *sorted({refresh // part for part in (1, 2, 3, 4, 6, 8) if refresh // part >= 24}))
+
     def next_fps_limit(self) -> None:
-        self.set_fps_limit(FPS_LIMITS[(FPS_LIMITS.index(self.fps_limit) + 1) % len(FPS_LIMITS)])
+        self.set_fps_limit(next((value for value in self.fps_limits() if value > self.fps_limit), 0))
 
     def set_fps_limit(self, value: int) -> None:
+        if value:       # ricordato con un altro schermo: arrotonda come farebbe Gamescope
+            limits = self.fps_limits()
+            value = next((limit for limit in limits if limit >= value), limits[-1])
         _run("gamescopectl", "debug_set_fps_limit", str(value))
         self.fps_limit = value
 
@@ -663,7 +674,8 @@ class GameSystem:
     def _load_remembered(self) -> dict:
         return {title: values for title, values in read_json(self.settings_path).items()
                 if isinstance(values, dict) and values.get("filter") in FILTERS
-                and values.get("sharpness") in SHARPNESS and values.get("fps_limit") in FPS_LIMITS}
+                and values.get("sharpness") in SHARPNESS
+                and type(values.get("fps_limit")) is int and 0 <= values["fps_limit"] <= 1000}
 
     def _image_settings(self) -> dict:
         return {name: getattr(self, name) for name in IMAGE_DEFAULTS}
@@ -675,16 +687,21 @@ class GameSystem:
             self.set_fps_limit(values["fps_limit"])
 
     def _apply_remembered(self, game: dict | None) -> None:
-        title = game["title"] if game else ""
-        if title == self._applied_to:
+        """Ogni gioco ha le proprie: quelle scelte in uno, ricordate o no, finiscono con lui."""
+        title, before = game["title"] if game else "", self._applied_to
+        self._without_game = 0 if game else self._without_game + 1
+        if title in (before, "?"):
+            return
+        # Un gioco puo' cambiare finestra: cio' che non si ricorda non tornerebbe da solo.
+        if not game and before not in self.remembered and self._without_game < 5:
             return
         try:
+            self._applied_to = title
             if title in self.remembered:
-                self._applied_to = title
                 self._apply_image(self.remembered[title])
+                self.remembered[title] = self._image_settings()
                 logging.info("Impostazioni immagine ricordate applicate: %s", title)
-            elif not game:
-                self._applied_to = ""
+            elif not game or before in self.remembered:
                 self._apply_image(IMAGE_DEFAULTS)
         except OverlayError:
             logging.warning("Impostazioni immagine non applicate: %s", title or "predefinite")
@@ -763,6 +780,18 @@ class GameSystem:
         except game_mode.GameModeError as exc:
             raise OverlayError(str(exc)) from exc
 
+    def reboot_gnome(self) -> None:
+        """Riavvia e, solo questa volta, apre GNOME al posto di FEYORA."""
+        try:
+            game_mode.next_boot("gnome")
+        except OSError as exc:
+            raise OverlayError("failed") from exc
+        try:
+            self.power("reboot")
+        except OverlayError:
+            game_mode.next_boot("")
+            raise
+
     # ------------------------------------------------------------ modalita' gioco
     @staticmethod
     def game_mode() -> str:
@@ -775,6 +804,11 @@ class GameSystem:
             return game_mode.installed()
         except game_mode.GameModeError:
             return False
+
+    @staticmethod
+    def boots() -> bool:
+        """Vero se il computer si accende in FEYORA."""
+        return game_mode.boots()
 
     def enter_game_mode(self) -> None:
         """Dopo, FEYORA si chiude e si riapre nella nuova sessione. Puo' chiedere la password."""

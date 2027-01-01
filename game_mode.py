@@ -4,6 +4,10 @@ Il desktop resta aperto su un altro schermo virtuale. Il servizio di sistema ins
 linux_session/setup.sh apre una seconda sessione dell'utente, dove Gamescope comanda
 direttamente il monitor; quando FEYORA si chiude si torna al desktop com'era.
 
+Con "Accendi in FEYORA" la stessa cosa succede senza desktop: linux_session/console-setup.sh
+aggiunge una sessione alla schermata di accesso e l'accesso automatico, e GNOME si apre solo
+quando lo si chiede.
+
 FEYORA Legacy non ha Gamescope: linux_session/legacy-setup.sh aggiunge una sessione con Mutter e
 FEYORA, che si sceglie nella schermata di accesso al posto di GNOME. Le richieste sono le stesse.
 """
@@ -23,6 +27,7 @@ UNIT = "/etc/systemd/system/feyora-gamemode@.service"
 VERSION = "# FEYORA modalità gioco, versione 2"     # prima riga di UNIT, in setup.sh
 ENTRY = "/usr/share/wayland-sessions/feyora.desktop"
 ENTRY_VERSION = "# FEYORA sessione, versione 1"     # prima riga di ENTRY, in legacy-setup.sh
+BOOT_ENTRY = "/usr/share/wayland-sessions/feyora-gamescope.desktop"
 PASSWORD_SECONDS = 120
 START_SECONDS = 40      # comprende la chiusura dello Steam aperto sul desktop
 
@@ -79,14 +84,80 @@ def installed() -> bool:
 
 
 def _install() -> None:
-    setup = "legacy-setup.sh" if session.legacy() else "setup.sh"
-    result = _run(["pkexec", "sh", f"{_scripts()}/{setup}"], PASSWORD_SECONDS)
+    _administrator("legacy-setup.sh" if session.legacy() else "setup.sh")
+
+
+def _administrator(script: str, *arguments: str) -> None:
+    result = _run(["pkexec", "sh", f"{_scripts()}/{script}", *arguments], PASSWORD_SECONDS)
     if result.returncode:
-        logging.warning("Modalita' gioco non installata (%s): %s", result.returncode,
+        logging.warning("%s non riuscito (%s): %s", script, result.returncode,
                         result.stderr.strip()[:300])
         # 126 e 127: finestra della password chiusa o non disponibile.
         raise GameModeError("gamemode_cancelled" if result.returncode in (126, 127)
                             else "gamemode_failed")
+
+
+# ---------------------------------------------------------------- accensione in FEYORA
+def _console(name: str) -> str:
+    return os.path.join(paths.USER_DIR, "console", name)
+
+
+def _write(name: str, text: str) -> None:
+    os.makedirs(os.path.dirname(_console(name)), exist_ok=True)
+    with open(_console(name), "w", encoding="utf-8") as file:
+        file.write(text)
+
+
+def boots() -> bool:
+    """Vero se il computer si accende in FEYORA."""
+    return sys.platform.startswith("linux") and not session.legacy() and os.path.exists(
+        host.system_path(BOOT_ENTRY))
+
+
+def boot_available() -> bool:
+    """L'accesso automatico in una sessione scelta si imposta cosi' solo con GDM."""
+    return bool(boots() or not session.legacy() and available() and host.which("gnome-session")
+                and _run(["systemctl", "show", "-P", "Id", "display-manager.service"],
+                         5).stdout.strip() == "gdm.service")
+
+
+def remember_desktop() -> None:
+    """Dal desktop: come riaprire FEYORA e su che monitor, che all'accensione non si sanno."""
+    command = (["flatpak", os.environ["FLATPAK_ID"]] if host.SANDBOXED else _command())
+    _write("command", "".join(f"{item}\0" for item in command))
+    monitor = _run(["sh", "-c", 'printf %s "${FEYORA_DESKTOP_MONITOR:-$(sh "$1")}"', "sh",
+                    f"{_scripts()}/monitor.sh"], 10).stdout.strip()
+    if monitor:
+        _write("monitor", monitor + "\n")
+
+
+def set_boot(enabled: bool) -> None:
+    """Accende o spegne l'avvio in FEYORA. Chiede la password di amministratore."""
+    if active() or not boot_available():    # la finestra della password sta sul desktop
+        raise GameModeError("gamemode_failed")
+    if enabled == boots():
+        return
+    try:
+        if enabled:
+            remember_desktop()
+        next_boot("")
+    except OSError as exc:
+        raise GameModeError("gamemode_failed") from exc
+    _administrator("console-setup.sh", *([] if enabled else ["remove"]))
+
+
+def next_boot(target: str | None = None) -> str:
+    """Che cosa si apre alla prossima accensione, una volta sola: "gnome", o "" per FEYORA."""
+    if target is not None:
+        if target:
+            _write("next", target + "\n")
+        elif os.path.exists(_console("next")):
+            os.unlink(_console("next"))
+    try:
+        with open(_console("next"), encoding="utf-8") as file:
+            return file.read().strip()
+    except OSError:
+        return ""
 
 
 def enter(launcher_pid: int = 0) -> None:

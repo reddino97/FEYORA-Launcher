@@ -81,6 +81,17 @@ class PackageTests(Home):
         with patch.object(launchers, "_vendors", return_value=set()), self.assertRaisesRegex(launchers.LauncherError, "driver"):
             launchers._steam_drivers()
 
+    def test_the_setup_installs_both_with_one_password(self):
+        self.arch()
+        self.installs("pkexec pacman -S --needed --noconfirm -- steam epic-games-launcher-bin", "steam", "/usr/bin/steam")
+        self.programs["epic-games-launcher"] = None
+        with patch.object(launchers, "program", side_effect=lambda key: self.programs.get("steam")):
+            launchers.install_all(["steam", "epic"])
+            launchers.install_all(["steam", "epic"])        # gia' presenti: nessun'altra password
+        self.assertEqual(len([c for c in self.commands if c[0] == "pkexec"]), 1)
+        with self.assertRaises(launchers.LauncherError):
+            launchers.install_all(["nexus"])
+
     def test_failures_have_a_reason(self):
         self.arch()
         command = "pkexec pacman -S --needed --noconfirm -- epic-games-launcher-bin"
