@@ -14,6 +14,7 @@ import urllib.parse
 import paths
 import rom_library
 import themes
+import translations
 
 SECTIONS = ("remote", "accounts", "photos", "files")
 FONTS = (("Sora", 700, "sora-latin-700-normal.woff2"),
@@ -190,7 +191,7 @@ async function sendSet(files,card){
   for(const file of left){last=await romSend(file,place,card,done,total);done+=file.size}
   if(last)card.say(last.message,last.complete?'ok':'warn');else card.say(text.there,'ok')}
 
-function status(kind,data){const pill=document.querySelector('[data-file-state="'+kind+'"]');if(!pill)return;pill.textContent=text.states[data.state];pill.classList.toggle('ready',data.state==='ready');pill.classList.toggle('pending',data.state==='received'||data.state==='manual');document.querySelector('[data-file-detail="'+kind+'"]').textContent=data[text.detail]}
+function status(kind,data){const pill=document.querySelector('[data-file-state="'+kind+'"]');if(!pill)return;pill.textContent=text.states[data.state];pill.classList.toggle('ready',data.state==='ready');pill.classList.toggle('pending',data.state==='received'||data.state==='manual');document.querySelector('[data-file-detail="'+kind+'"]').textContent=data.detail}
 document.querySelectorAll('[data-file]').forEach(input=>{
   const kind=input.dataset.file, button=document.querySelector('[data-send="'+kind+'"]'), bar=document.querySelector('[data-bar="'+kind+'"]'), result=document.querySelector('[data-result="'+kind+'"]');
   const say=(message,kindOf)=>{result.hidden=false;result.textContent=message;result.className='notice '+kindOf};
@@ -230,14 +231,10 @@ def _svg(name):
     return f'<svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>'
 
 
-def english(language):
-    return not str(language).lower().startswith("it")
-
-
 def _document(language, accent, body):
     one, two, on = themes.colors(accent)
     faces, _logo = _assets()
-    return (f'<!doctype html><html lang="{"en" if english(language) else "it"}"><head>'
+    return (f'<!doctype html><html lang="{translations.language(language)}"><head>'
             '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,'
             'viewport-fit=cover"><meta name="theme-color" content="#070c0f"><title>FEYORA Helper</title>'
             f"<style>{faces}:root{{--one:{one};--two:{two};--on:{on}}}{STYLE}</style></head>"
@@ -257,7 +254,8 @@ def _expired(tr):
 
 
 def _translator(language):
-    return (lambda _it, en: en) if english(language) else (lambda it, _en: it)
+    """language: il codice della lingua o l'Accept-Language del telefono."""
+    return translations.translator(translations.language(language))
 
 
 def expired(language="it", accent=None):
@@ -319,9 +317,9 @@ def _backup(tr, token):
 <small>{tr("Il file contiene le tue chiavi: non condividerlo e usa una rete fidata.", "The file contains your keys: do not share it, and use a trusted network.")}</small></div>'''
 
 
-def _files(tr, files, statuses, states, detail):
+def _files(tr, files, statuses, states):
     cards = "".join(f'''<div class="card"><div class="row"><h3>{html.escape(spec["label"])}</h3><span class="pill {"ready" if statuses[kind]["state"] == "ready" else "pending" if statuses[kind]["state"] in ("received", "manual") else ""}" data-file-state="{kind}">{states[statuses[kind]["state"]]}</span></div>
-<p data-file-detail="{kind}">{html.escape(statuses[kind][detail])}</p>
+<p data-file-detail="{kind}">{html.escape(statuses[kind]["detail"])}</p>
 <input type="file" data-file="{kind}" data-ext="{",".join(sorted(spec["ext"]))}" data-limit="{spec["limit"]}" aria-label="{html.escape(spec["label"])}" hidden>
 <progress data-bar="{kind}" max="1" value="0" hidden></progress><p data-result="{kind}" role="status" hidden></p>
 <button type="button" data-send="{kind}">{tr("Scegli e invia", "Choose and send")}</button></div>'''
@@ -425,7 +423,6 @@ def render(token, language, *, accent, accounts, files, statuses, remote, remote
               "missing": tr("Da inviare", "Not sent")}
     names = {"remote": tr("Telecomando", "Remote"), "accounts": tr("Account", "Accounts"),
              "photos": tr("Foto", "Photos"), "files": tr("File", "Files")}
-    detail = "detail_en" if english(language) else "detail"
     # Durante un accesso si resta sugli account, anche se l'indirizzo dice altro.
     forced = bool(message or epic_login_url or accounts["steam"] == "key")
     if forced:
@@ -437,7 +434,7 @@ def render(token, language, *, accent, accounts, files, statuses, remote, remote
         "accounts": _steam(tr, token, accounts["steam"])
         + _epic(tr, token, accounts["epic"], epic_login_url) + _xbox(tr, accounts["xbox"]),
         "photos": _photos(tr, token, photos),
-        "files": _games(tr) + _backup(tr, token) + _files(tr, files, statuses, states, detail),
+        "files": _games(tr) + _backup(tr, token) + _files(tr, files, statuses, states),
     }
     if message:
         pages["accounts"] = (f'<p class="notice {"bad" if failed else "ok"}" role="status">'
@@ -446,7 +443,7 @@ def render(token, language, *, accent, accounts, files, statuses, remote, remote
             "forced": forced, "sections": SECTIONS, "head": rom_library.HEAD_BYTES, "text": {
                 "enable": tr("Attiva telecomando", "Turn on remote control"),
                 "disable": tr("Disattiva telecomando", "Turn off remote control"),
-                "on": tr("Attivo", "On"), "off": tr("Spento", "Off"),
+                "on": tr("Attivo", "Remote on"), "off": tr("Spento", "Remote off"),
                 "hold": tr("Tieni premuto", "Hold click"), "release": tr("Rilascia", "Release"),
                 "failed": tr("Non ha funzionato. Riprova.", "That did not work. Try again."),
                 "wrong": tr("Tipo di file non adatto. Servono:", "Wrong file type. Expected:"),
@@ -457,7 +454,7 @@ def render(token, language, *, accent, accounts, files, statuses, remote, remote
                 "unknown": tr("Non riesco a capire di quale console è.", "I cannot tell which console it is for."),
                 "which": tr("Scegli la console", "Choose the console"), "send": tr("Invia", "Send"),
                 "there": tr("C’è già nella libreria.", "It is already in your library."),
-                "states": states, "detail": detail}}
+                "states": states}}
     tabs = "".join(f'<button type="button" role="tab" id="tab-{name}" aria-controls="page-{name}" '
                    f'aria-selected="{str(name == section).lower()}">{_svg(name)}{names[name]}</button>'
                    for name in SECTIONS)

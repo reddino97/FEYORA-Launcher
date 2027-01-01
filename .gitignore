@@ -35,9 +35,6 @@ node_modules/
 *.p12
 *.pfx
 
-# Supera il limite di 100 MB per file di GitHub: va conservato a parte
-/static/music/whales-dolphins.mp3
-
 # Discord Social SDK: i termini vietano di pubblicarlo
 DiscordSocialSdk*
 **/discord_social_sdk/

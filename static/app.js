@@ -34,7 +34,7 @@ let modalCloseTimer = null;
 let idleTimer = null;
 let idle = false;
 let totalHours = 0;
-let settings = { sfx: true, rumble: true, nick: 'Giocatore 1', platforms: { steam: true, epic: true, nexus: true }, theme: 'aurora', accent: 'feyora', tile_layout: 'portrait', music_track: 'home-ambience', sgdb_enabled: false };
+let settings = { sfx: true, rumble: true, nick: 'Giocatore 1', platforms: { steam: true, epic: true, nexus: true }, theme: 'aurora', accent: 'feyora', tile_layout: 'portrait', sgdb_enabled: false };
 
 // Dual-layer backdrop crossfade tracker
 let currentBackdropUrl = '';
@@ -201,19 +201,20 @@ const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Typ
 
 const activeDownloads = new Map();
 function downloadPost(url, body, title) {
-  const operation = `${url}:${body?.platform || ''}`;
+  const operation = `${url}:${body?.platform || body?.launcher || ''}`;
   if (activeDownloads.has(operation)) return activeDownloads.get(operation).then(response => response.clone());
   let tray = document.getElementById('download-tray');
   if (!tray) {
     tray = document.createElement('section');
     tray.id = 'download-tray';
-    tray.setAttribute('aria-label', 'Download e installazioni');
+    tray.setAttribute('aria-label', t('tray.title'));
     document.body.appendChild(tray);
   }
   const card = document.createElement('article');
   card.className = 'download-card';
-  card.innerHTML = '<div class="download-heading"><span class="material-symbols-outlined">download</span><strong></strong><button type="button" aria-label="Chiudi notifica" hidden>×</button></div><div class="download-phase" role="status" aria-live="polite"></div><div class="download-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="download-fill"></div></div><div class="download-detail"></div>';
+  card.innerHTML = '<div class="download-heading"><span class="material-symbols-outlined">download</span><strong></strong><button type="button" hidden>×</button></div><div class="download-phase" role="status" aria-live="polite"></div><div class="download-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="download-fill"></div></div><div class="download-detail"></div>';
   card.querySelector('strong').textContent = title;
+  card.querySelector('button').setAttribute('aria-label', t('set.close'));
   const phase = card.querySelector('.download-phase');
   const track = card.querySelector('.download-track');
   const fill = card.querySelector('.download-fill');
@@ -222,7 +223,7 @@ function downloadPost(url, body, title) {
   track.setAttribute('aria-label', title);
   close.onclick = () => card.remove();
   tray.appendChild(card);
-  const phases = { preparing: 'Preparazione…', downloading: 'Download in corso', installing: 'Verifica / installazione…', complete: 'Operazione completata', error: 'Operazione non riuscita' };
+  const phases = Object.fromEntries(['preparing', 'downloading', 'installing', 'complete', 'error'].map((name) => [name, t('tray.' + name)]));
   const bytes = value => `${(value / 1048576).toFixed(1)} MB`;
   function render(state) {
     const label = phases[state.phase] || phases.preparing;
@@ -241,7 +242,7 @@ function downloadPost(url, body, title) {
       fill.style.width = '';
     }
     detail.textContent = known ? `${percent}% · ${bytes(state.received)} / ${bytes(state.total)}`
-      : state.phase === 'downloading' ? `${bytes(state.received)} scaricati` : '';
+      : state.phase === 'downloading' ? t('tray.received', { size: bytes(state.received) }) : '';
   }
   render({ phase: 'preparing' });
   const id = crypto.randomUUID();
@@ -265,13 +266,13 @@ function downloadPost(url, body, title) {
       render({ phase: response.ok ? 'complete' : 'error' });
       if (!response.ok) {
         const error = await response.clone().json().catch(() => ({}));
-        detail.textContent = error.detail || 'Riprova dall’azione originale.';
+        detail.textContent = (error.detail && I18N.has(`lc.err.${error.detail}`) ? t(`lc.err.${error.detail}`) : error.detail) || t('tray.retry');
       } else setTimeout(() => card.remove(), 6000);
       return response;
     } catch (error) {
       finished = true;
       render({ phase: 'error' });
-      detail.textContent = 'Connessione interrotta. Verifica lo stato prima di riprovare.';
+      detail.textContent = t('tray.lost');
       throw error;
     } finally {
       finished = true;
@@ -474,7 +475,6 @@ function setCategory(id) {
     showEmuPage(true);
     $('emu-config').classList.add('hidden');
     $('emu-grid').classList.remove('hidden');
-    $('emu-manager-overview').classList.remove('hidden');
     Promise.all([refreshEmuStatus(), refreshEmuGames()]).then(() => {
       if (currentCat === 'emu' && !$('emu-page').classList.contains('hidden') &&
           $('emu-config').classList.contains('hidden')) focusEmuCard();
@@ -487,7 +487,6 @@ function setCategory(id) {
   if (wasEmu) {
     $('emu-config').classList.add('hidden');
     $('emu-grid').classList.remove('hidden');
-    $('emu-manager-overview').classList.remove('hidden');
     showEmuPage(false);
   }
   renderCarousel();
@@ -641,11 +640,11 @@ function updateHero(g, addMode = false, libraryMode = false, backdropDelay = 0) 
 
   // Horizontal scrolling marquee for Hero Title and Subtitle
   const titleBox = $('hero-title-box');
-  const titleText = emuSetup ? 'Aggiungi emulatore' : (libraryMode ? t('owned.title') : (addMode ? t('hero.add_title') : (none ? t('hero.none') : g.name)));
+  const titleText = emuSetup ? t('emu.add_title') : (libraryMode ? t('owned.title') : (addMode ? t('hero.add_title') : (none ? t('hero.none') : g.name)));
   setMarqueeText(titleBox, titleText, true);
 
   const subBox = $('hero-subtitle-box');
-  const subText = emuSetup ? 'Installa un emulatore e aggiungi la cartella dei giochi' : (libraryMode ? t('owned.tile_desc') : (addMode ? t('hero.add_sub') : (none ? t('hero.none_sub') : `${srcName(g)}${g.is_fav ? ' · ' + t('hero.favorite') : ''}`)));
+  const subText = emuSetup ? t('emu.manage_d') : (libraryMode ? t('owned.tile_desc') : (addMode ? t('hero.add_sub') : (none ? t('hero.none_sub') : `${srcName(g)}${g.is_fav ? ' · ' + t('hero.favorite') : ''}`)));
   setMarqueeText(subBox, subText, true);
 
   const emuSpec = g && EMU_SYSTEMS[g.platform];
@@ -653,7 +652,7 @@ function updateHero(g, addMode = false, libraryMode = false, backdropDelay = 0) 
   $('hero-category-label').textContent = heroCategory.toUpperCase();
   $('hero-status-text').textContent = (addMode ? t('hero.new') : (none ? t('hero.na') : item ? downloadText(item) : update ? (update.status === 'available' ? t('dl.available') : `${t('dl.updating')} · ${downloadText(update)}`) : t('hero.ready'))).toUpperCase();
   $('hero-status-icon').textContent = item || update ? DOWNLOAD_ICONS[(item || update).status] : 'play_arrow';
-  $('hero-platform-text').textContent = currentCat === 'emu' ? (emuSpec?.[2] || (emuSetup ? 'EMULATORI' : '--')).toUpperCase() : (addMode ? t('hero.app').toUpperCase() : (none ? '--' : srcName(g).toUpperCase()));
+  $('hero-platform-text').textContent = currentCat === 'emu' ? (emuSpec?.[2] || (emuSetup ? 'FEYORA' : '--')).toUpperCase() : (addMode ? t('hero.app').toUpperCase() : (none ? '--' : srcName(g).toUpperCase()));
   const customArtBadge = $('hero-custom-art-badge');
   if (addMode) {
     // Keep its previous layout footprint, but don't show a game's badge on an add tile.
@@ -688,7 +687,7 @@ function updateHero(g, addMode = false, libraryMode = false, backdropDelay = 0) 
   // Mantieni il riepilogo nel flusso anche sul tile "+": evita che la barra
   // della libreria salga quando il riepilogo non è disponibile.
   $('hero-stats').classList.toggle('is-add-placeholder', bare);
-  $('btn-play-label').textContent = currentCat === 'emu' ? (g ? 'AVVIA GIOCO' : 'GESTISCI EMULATORI') : (libraryMode ? t('owned.open').toUpperCase() : (addMode ? t('btn.add_app').toUpperCase() : (item ? t(downloadAction(item)).toUpperCase() : g && g.launcher_missing ? 'DOWNLOAD' : t('btn.play').toUpperCase())));
+  $('btn-play-label').textContent = currentCat === 'emu' ? t(g ? 'btn.play' : 'emu.manage').toUpperCase() : (libraryMode ? t('owned.open').toUpperCase() : (addMode ? t('btn.add_app').toUpperCase() : (item ? t(downloadAction(item)).toUpperCase() : g && g.launcher_missing ? 'DOWNLOAD' : t('btn.play').toUpperCase())));
   clearTimeout(backdropSelectTimer);
   if (backdropDelay > 0) backdropSelectTimer = setTimeout(() => applyBackdrop(g), backdropDelay);
   else applyBackdrop(g);
@@ -744,49 +743,17 @@ async function rescanLibrary() {
 
 // ---------------------------------------------------------------- Modals
 const MODALS = {
-  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder', discord: 'm-discord', 'control-center': 'm-control-center', onboarding: 'first-run-onboarding', apps: 'apps-page', shots: 'shots-page', options: 'm-options', menu: 'm-game-menu'
+  cover: 'm-cover', details: 'm-details', settings: 'm-settings', launch: 'launch', owned: 'owned-page', 'steam-setup': 'm-steam-setup', 'emu-folder': 'm-emu-folder', discord: 'm-discord', 'control-center': 'm-control-center', onboarding: 'first-run-onboarding', apps: 'apps-page', shots: 'shots-page', options: 'm-options', menu: 'm-game-menu', shop: 'm-shop'
 };
 
 const ONBOARDING_VERSION_KEY = 'feyora.first-run.version';
-const ONBOARDING_COPY = {
-  it: {
-    eyebrow: 'PRIMA CONFIGURAZIONE', title: 'La tua esperienza, pronta al meglio.',
-    intro: 'Installa il widget FEYORA per aprire i controlli rapidi mentre giochi, senza interrompere la partita.',
-    widgetTitle: 'FEYORA su Game Bar', widgetDesc: 'Apri il Control Center mentre giochi, senza interrompere la partita.',
-    install: 'Installa estensione Game Bar', installed: 'Estensione già installata', continue: 'Continua a FEYORA',
-    hint: 'Potrai installarla o riprovare in seguito dalle Impostazioni di FEYORA.',
-    ready: 'FEYORA è già pronta. Premi [A] per continuare.',
-    waiting: 'Si è aperta la procedura di installazione. Completa i passaggi nella nuova finestra; controllo lo stato…',
-    done: 'Installazione completata. FEYORA è pronta per Game Bar.',
-    statusError: 'Non riesco a controllare lo stato adesso. Puoi comunque avviare l’installazione.',
-    startError: 'Impossibile avviare l’installazione: '
-  },
-  en: {
-    eyebrow: 'FIRST-TIME SETUP', title: 'Your gaming setup, ready to go.',
-    intro: 'Install the FEYORA widget to open quick controls while you play without leaving your game.',
-    widgetTitle: 'FEYORA on Game Bar', widgetDesc: 'Open Control Center while you play, without leaving your game.',
-    install: 'Install Game Bar widget', installed: 'Widget already installed', continue: 'Continue to FEYORA',
-    hint: 'You can install or retry later from FEYORA Settings.',
-    ready: 'FEYORA is ready. Press [A] to continue.',
-    waiting: 'The installer is open. Complete its steps in the new window; checking status…',
-    done: 'Installation complete. FEYORA is ready for Game Bar.',
-    statusError: 'Unable to check status right now. You can still start the installer.',
-    startError: 'Unable to start the installer: '
-  }
-};
-
-function onboardingText(key) {
-  const lang = String(settings.lang || 'it').toLowerCase().startsWith('it') ? 'it' : 'en';
-  return ONBOARDING_COPY[lang][key];
-}
-
 function setOnboardingLanguage() {
   const fields = {
     'first-run-eyebrow': 'eyebrow', 'first-run-title': 'title', 'first-run-desc': 'intro',
-    'first-run-widget-title': 'widgetTitle', 'first-run-widget-desc': 'widgetDesc',
+    'first-run-widget-title': 'widget', 'first-run-widget-desc': 'widget_d',
     'first-run-continue-label': 'continue', 'first-run-hint': 'hint'
   };
-  Object.entries(fields).forEach(([id, key]) => { if ($(id)) $(id).textContent = onboardingText(key); });
+  Object.entries(fields).forEach(([id, key]) => { if ($(id)) $(id).textContent = t('ob.' + key); });
   $('first-run-status').textContent = '';
 }
 
@@ -812,14 +779,14 @@ async function refreshGamebarInstallStatus() {
     const justInstalled = allInstalled && gamebarInstallStarted;
     if (allInstalled) gamebarInstallStarted = false;
     $('first-run-install').disabled = allInstalled || gamebarInstallStarted;
-    $('first-run-install-label').textContent = allInstalled ? onboardingText('installed') : onboardingText('install');
-    PadIcons.write($('first-run-status'), allInstalled ? onboardingText(justInstalled ? 'done' : 'ready') : gamebarInstallStarted ? onboardingText('waiting') : '');
+    $('first-run-install-label').textContent = allInstalled ? t('ob.installed') : t('ob.install');
+    PadIcons.write($('first-run-status'), allInstalled ? t(justInstalled ? 'ob.done' : 'ob.ready') : gamebarInstallStarted ? t('ob.waiting') : '');
     $('first-run-status').classList.remove('error');
     if (allInstalled && modalOpen === 'onboarding' && focusEl === $('first-run-install')) setFocus($('first-run-continue'));
     if (allInstalled && gamebarStatusTimer) { clearInterval(gamebarStatusTimer); gamebarStatusTimer = null; }
     return allInstalled;
   } catch (error) {
-    $('first-run-status').textContent = onboardingText('statusError');
+    $('first-run-status').textContent = t('ob.status_err');
     $('first-run-status').classList.add('error');
     return false;
   }
@@ -917,7 +884,7 @@ function openModal(name) {
   clearTimeout(modalCloseTimer);
   modalCloseTimer = null;
   if (modalOpen) $(MODALS[modalOpen])?.classList.remove('closing');
-  if (name === 'settings') { protonState.asked = false; renderSettings(); }
+  if (name === 'settings') { protonState.asked = false; renderSettings(); if (IS_LINUX) loadLaunchers(); }
   if (name === 'discord') openDiscord();
   prevFocus = focusEl;
   modalOpen = name;
@@ -975,6 +942,7 @@ function closeModal(afterAnimation = false) {
     post('/api/steam/setup/stop', {}).catch(() => {});
     helperWatch = setTimeout(watchHelper, 5000);
   }
+  if (modalOpen === 'shop') { shopOpen = null; shopPane('end'); }
   if (modalOpen === 'cover') {
     clearTimeout(artTimer);
     artTokens.cover++;
@@ -1069,6 +1037,7 @@ function modalFocusables() {
   }
 
   if (modalOpen === 'cover') return [...$('m-cover').querySelectorAll('header button, header input, .ap-card')].filter((e) => e.offsetParent !== null);
+  if (modalOpen === 'shop') return [];               // la scelta si muove nella pagina del negozio
   if (modalOpen === 'launch') {
     return [$('lcancel')];
   }
@@ -1091,7 +1060,7 @@ function openDetails() {
   $('md-hide').classList.toggle('hidden', currentCat === 'emu');
   $('md-hide').textContent = t(g.is_hidden ? 'det.unhide' : 'det.hide');
   $('md-dlc').classList.toggle('hidden', currentCat !== 'emu' || !g.id);
-  $('md-dlc').textContent = 'Segna come DLC e nascondi';
+  $('md-dlc').textContent = t('emu.dlc');
   openModal('details');
   sfx('playOpen');
 }
@@ -1538,6 +1507,7 @@ async function openLaunch(instance = null) {
   const g = curGame();
   if (!g || modalOpen === 'launch') return;
   if (g.download) { openDownload(g); return; }
+  if (g.launcher_missing) { installLauncher(g.launcher_key, g.name); return; }
   launchAccepted = false;
   if (modalOpen) {
     $(MODALS[modalOpen]).classList.remove('on');
@@ -1550,13 +1520,63 @@ async function openLaunch(instance = null) {
   $('lsource').textContent = g.source === 'Custom' ? '' : (g.source || '');
   $('ltitle').textContent = instance && instance.name !== g.name ? `${g.name} · ${instance.name}` : g.name;
   PadIcons.write($('lcancel'), t('launch.cancel'));
-  launchStatus(g.launcher_missing ? 'Apertura del download ufficiale…'
-    : t(g.source === 'Steam' ? 'launch.steam' : g.source === 'Epic Games' || g.category === 'epic' ? 'launch.epic' : 'launch.prep'));
+  launchStatus(t(g.source === 'Steam' ? 'launch.steam' : g.source === 'Epic Games' || g.category === 'epic' ? 'launch.epic' : 'launch.prep'));
   openModal('launch');
   sfx('playLaunch');
   rumble('rumbleHeavy');
   launchTimers.forEach(clearTimeout);
   launchTimers = [setTimeout(() => sendLaunch(g, instance), LAUNCH_HOLD)];
+}
+
+// ---- Steam, Epic e Nexus: installati da qui se mancano. I loro aggiornamenti si controllano da soli.
+let launcherRows = null;
+
+async function loadLaunchers(check = false, force = false) {
+  try {
+    const query = new URLSearchParams({ check, force });
+    launcherRows = (await (await fetch(`/api/launchers?${query}`)).json()).launchers;
+  } catch (e) { launcherRows = launcherRows || []; }
+  if (modalOpen === 'settings' && setCatId === 'library') renderSettingsKeepFocus();
+  return launcherRows;
+}
+
+async function installLauncher(key, name) {
+  if (modalOpen === 'details' || modalOpen === 'menu') closeModal();
+  sfx('playSelect');
+  try {
+    const response = await (IS_LINUX ? downloadPost : post)('/api/launcher/install', { launcher: key }, name);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail);
+    showToast(t(data.page ? 'lc.page' : 'lc.done', { name }), data.page ? 'open_in_new' : 'check_circle', 6000);
+    if (!data.page) rescanLibrary();
+  } catch (e) {
+    showToast(I18N.has(`lc.err.${e.message}`) ? t(`lc.err.${e.message}`) : t('lc.err.failed'), 'error', 7000);
+  }
+  loadLaunchers();
+}
+
+function launcherRow(item) {
+  const about = [item.installed ? t('lc.installed', { version: item.version }).trim() : t(item.way === 'page' ? 'lc.missing_page' : 'lc.missing'),
+    item.update && t(item.way === 'system' ? 'lc.update_system' : 'lc.update', { version: item.update })].filter(Boolean).join(' · ');
+  const act = !item.installed || (item.update && item.way === 'appimage');
+  return { type: 'button', id: `launcher_${item.id}`, label: item.name, desc: about,
+    icon: item.update ? 'system_update_alt' : item.installed ? 'check_circle' : 'download',
+    run: () => (act ? installLauncher(item.id, item.name) : checkLaunchers()) };
+}
+
+async function checkLaunchers() {
+  showToast(t('lc.checking'), 'refresh');
+  const found = (await loadLaunchers(true, true)).filter((item) => item.update);
+  showToast(found.length ? t('lc.found', { list: found.map((item) => item.name).join(', ') }) : t('lc.none'), found.length ? 'system_update_alt' : 'check_circle', 6000);
+}
+
+// All'accensione, con calma; lo stesso aggiornamento si annuncia una volta sola.
+async function announceLauncherUpdates() {
+  const found = (await loadLaunchers(true)).filter((item) => item.update);
+  const key = found.map((item) => `${item.id} ${item.update}`).join();
+  if (!key || localStorage.getItem('feyora.launcher-updates') === key) return;
+  localStorage.setItem('feyora.launcher-updates', key);
+  showToast(t('lc.found', { list: found.map((item) => item.name).join(', ') }), 'system_update_alt', 7000);
 }
 
 // Piu' istanze dello stesso gioco (Prism Launcher): la prima e' l'ultima giocata.
@@ -1575,9 +1595,7 @@ async function sendLaunch(g, instance = null) {
   };
   let data;
   try {
-    const response = g.launcher_missing
-      ? await post('/api/launcher/install', { launcher: g.launcher_key })
-      : await post('/api/launch', { id: g.id, instance: instance?.id });
+    const response = await post('/api/launch', { id: g.id, instance: instance?.id });
     data = await response.json();
     if (!response.ok) {
       const known = ['prism_open', 'prism_gone'].includes(data.detail);
@@ -1587,11 +1605,6 @@ async function sendLaunch(g, instance = null) {
   } catch (e) { failed(t('launch.conn', { e: e.message })); return; }
   rumble('rumbleSoft');
   if (data.hud_warning) showToast(data.hud_warning, 'warning', 7000);
-  if (g.launcher_missing) {
-    showToast('Download ufficiale aperto', 'download');
-    if (modalOpen === 'launch') closeModal();
-    return;
-  }
   if (window.SFX) SFX.setForeground(false);
   markGameRecentlyPlayed(g.id, data.last_played);
   if (modalOpen !== 'launch') return;     // tornato alla Home mentre la richiesta partiva
@@ -1659,6 +1672,14 @@ async function toggleFullscreen() {
 }
 
 // ---------------------------------------------------------------- Focus & Spatial Navigation
+// Il riquadro che scorre intorno a un comando, se ne ha uno dentro la finestra aperta.
+function scrollerOf(el) {
+  for (let box = el.parentElement; box && box !== document.body && box.tagName !== 'DIALOG'; box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box;
+  }
+  return null;
+}
+
 // Navigate by actual geometry, including responsive grids and wrapped actions.
 function moveSpatialFocus(elements, dir) {
   const list = elements.filter(el => el && el.isConnected && !el.disabled && el.offsetParent !== null);
@@ -1666,18 +1687,35 @@ function moveSpatialFocus(elements, dir) {
   const origin = focusEl.getBoundingClientRect();
   const horizontal = dir === 'left' || dir === 'right';
   const cx = origin.left + origin.width / 2, cy = origin.top + origin.height / 2;
-  let best = null, score = Infinity;
+  const scroller = scrollerOf(focusEl), view = new Map();
+  let best = null, bestInside = false, score = Infinity;
   for (const el of list) {
     if (el === focusEl) continue;
     const r = el.getBoundingClientRect();
+    // Le righe scorse via stanno, sulla carta, dietro ai pulsanti fissi: finche' l'elenco ha
+    // altre righe si resta dentro, e da fuori si entra solo su una riga che si vede.
+    const inside = !horizontal && !!scroller?.contains(el);
+    if (bestInside && !inside) continue;
+    const box = scrollerOf(el);
+    if (box && box !== scroller) {
+      if (!view.has(box)) view.set(box, box.getBoundingClientRect());
+      if (r.bottom <= view.get(box).top + 1 || r.top >= view.get(box).bottom - 1) continue;
+    }
     const dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
     const forward = dir === 'left' ? -dx : dir === 'right' ? dx : dir === 'up' ? -dy : dy;
     if (forward <= 1) continue;
     const overlap = horizontal ? r.bottom > origin.top && r.top < origin.bottom : r.right > origin.left && r.left < origin.right;
     const distance = forward + (horizontal ? Math.abs(dy) : Math.abs(dx)) * 2 + (overlap ? 0 : 10000);
-    if (distance < score) { score = distance; best = el; }
+    if (distance < score || (inside && !bestInside)) { score = distance; best = el; bestInside = inside; }
   }
-  if (best) { setFocus(best); sfx('playMove'); }
+  if (!best) return;
+  setFocus(best);
+  sfx('playMove');
+  // Sulla prima riga l'elenco torna del tutto in cima.
+  if (bestInside && dir === 'up') {
+    const top = best.getBoundingClientRect().top;
+    if (!list.some((el) => scroller.contains(el) && el.getBoundingClientRect().bottom <= top)) scroller.scrollTop = 0;
+  }
 }
 
 function setFocus(el, scroll = true) {
@@ -1692,6 +1730,8 @@ function setFocus(el, scroll = true) {
     const t = storeState.tiles[Number(storeCard.dataset.i)];
     if (t && t !== storeSpot) setStoreSpotlight(t);
   }
+
+  if (el.classList.contains('emu-console') && el.dataset.console !== emuSpot) showEmuSystem(el.dataset.console);
 
   if (modalOpen === 'cover') previewArt();
   if (el.classList.contains('owned-game')) {
@@ -1721,6 +1761,7 @@ function modalHints() {
       if (artFraming) return [['LEFT_RIGHT', 'cover.frame'], ['A', 'cover.done'], BACK];
       return [focusEl?.closest('#ap-rail') ? ['A', 'cover.use'] : SELECT, ...(usable('ap-frame') ? [['X', 'cover.frame']] : []),
         ...(usable('ap-reset') ? [['Y', 'cover.reset']] : []), ['LB RB', artMode === 'cover' ? 'cover.background' : 'btn.cover'], BACK];
+    case 'shop': return [SELECT, ['X', 'store.buy'], ['LT RT', 'hint.scroll'], BACK];
     case 'settings':
       return [...(focusEl?.querySelector?.('.sel-ctl, .set-cards') ? [['LEFT_RIGHT', 'set.nav.change']] : [SELECT]), ['LB RB', 'set.nav.category'], BACK];
     case 'owned':
@@ -1739,9 +1780,10 @@ const usable = (id) => { const el = $(id); return !!el && !el.hidden && !el.disa
 function pageHints() {
   const settingsKey = ['VIEW', 'set.title'];
   if (currentCat === 'store') {
-    if (focusEl?.closest('.offer')) return [['A', 'hint.open'], ['Y', 'btn.fav'], BACK];
+    if (focusEl?.closest('.offer')) return [['A', 'store.page'], ['X', 'store.buy'], ['Y', 'btn.fav'], BACK];
     return [focusEl?.closest('.store-card') ? ['A', 'store.view_offer'] : SELECT, ['X', 'hint.search'], ['Y', 'btn.fav'], BACK, settingsKey];
   }
+  if (focusEl?.closest('.emu-console')) return [['A', 'emu.actions_hint'], BACK, settingsKey];
   if (!focusEl?.closest('.game-card, #actions-strip')) return [SELECT, BACK, settingsKey];
   const game = curGame();
   const open = !focusEl.closest('.game-card, #btn-play') || !game ? SELECT : ['A', game.download ? downloadAction(game.download) : game.launcher_missing ? 'set.nav.select' : 'btn.play'];
@@ -1759,7 +1801,7 @@ function renderHints() {
 
 function focusCard() {
   if (currentCat === 'emu') {
-    if (managingEmulators()) setFocus($('emu-config-close')); else focusEmuCard();
+    if (managingEmulators()) enterEmuManager(); else focusEmuCard();
     return focusEl;
   }
   if (currentCat === 'store') {
@@ -1778,7 +1820,7 @@ function getHomeZone() {
   if (!focusEl) return 'carousel';
   if (focusEl.closest && focusEl.closest('#emu-page')) return 'emu';
   if (focusEl.closest && focusEl.closest('#store-page')) return 'store';
-  if (focusEl.id === 'avbtn' || focusEl.classList.contains('tab') || focusEl.id === 'fsbtn' || focusEl.id === 'setbtn') {
+  if (focusEl.id === 'avbtn' || focusEl.classList.contains('tab') || ['fsbtn', 'shotsbtn', 'setbtn'].includes(focusEl.id)) {
     return 'header';
   }
   if (['btn-play', 'btn-menu', 'btn-fav', 'btn-details'].includes(focusEl.id)) {
@@ -1805,6 +1847,30 @@ function getActionElements() {
 function getWidgetElements() {
   const spButtons = [$('sp-prev'), $('sp-play'), $('sp-next'), $('sp-open')];
   return [...spButtons, $('dc-open'), $('br-open')].filter((e) => e && e.offsetParent !== null);
+}
+
+function enterWidgets() {
+  const list = getWidgetElements();
+  setFocus(list.find((el) => el.id === lastWidgetBtn) || list[0]);
+}
+
+// Nei riquadri ci si muove come si vedono: di lato lungo la riga, che ricomincia da capo,
+// e in verticale tra i comandi dello stesso riquadro (o di quello sotto, se sono impilati).
+function widgetNeighbour(from, dir) {
+  const a = from.getBoundingClientRect(), home = from.closest('#home-widgets > div').getBoundingClientRect();
+  const others = getWidgetElements().filter((el) => el !== from).map((el) => ({ el, r: el.getBoundingClientRect(), box: el.closest('#home-widgets > div').getBoundingClientRect() }));
+  const row = others.filter(({ r }) => r.bottom > a.top && r.top < a.bottom);
+  const dx = ({ r }) => r.left + r.width / 2 - a.left - a.width / 2, dy = ({ r }) => r.top + r.height / 2 - a.top - a.height / 2;
+  const nearest = (list, cost) => list.reduce((best, item) => (!best || cost(item) < cost(best) ? item : best), null)?.el;
+  if (dir === 'up' || dir === 'down') {
+    const sign = dir === 'up' ? -1 : 1;
+    return nearest(others.filter((item) => !row.includes(item) && dy(item) * sign > 0 && item.box.right > home.left && item.box.left < home.right),
+      (item) => dy(item) * sign * 2 + Math.abs(dx(item)));
+  }
+  const sign = dir === 'left' ? -1 : 1, ahead = (item) => dx(item) * sign > 1;
+  return nearest(row.filter(ahead), (item) => Math.abs(dx(item)))
+    || nearest(others.filter(ahead), (item) => Math.abs(dx(item)) + Math.abs(dy(item)) * 2)
+    || nearest(row, (item) => dx(item) * sign);
 }
 
 // Deterministic Zone Navigation Engine for Home Screen
@@ -1839,7 +1905,7 @@ function navigateHome(dir) {
   }
   if (zone === 'emu') {
     if (managingEmulators()) {
-      moveSpatialFocus(Array.from(document.querySelectorAll('#emu-config [data-f]')), dir);
+      navigateEmuManager(dir);
       return;
     }
     const cards = Array.from(document.querySelectorAll('#emu-grid .emu-library-card'));
@@ -1849,7 +1915,7 @@ function navigateHome(dir) {
       if (dir === 'left' && index > 0) target--;
       else if (dir === 'right' && index < cards.length - 1) target++;
       else if (dir === 'up') { setFocus($('btn-play')); sfx('playMove'); return; }
-      else if (dir === 'down') { setFocus(getWidgetElements()[0]); return; }
+      else if (dir === 'down') { enterWidgets(); return; }
       else return;
       emuSelectedIndex = target;
       focusEmuCard();
@@ -1890,21 +1956,16 @@ function navigateHome(dir) {
       sfx('playMove');
     } else if (dir === 'down') {
       // Down from Carousel lands on Widgets Zone
-      const target = getWidgetElements().find(el => el.id === lastWidgetBtn) || getWidgetElements()[0];
-      setFocus(target);
+      enterWidgets();
       sfx('playMove');
     }
     return;
   }
 
   if (zone === 'widgets') {
-    const list = getWidgetElements();
-    const idx = list.indexOf(focusEl);
-    if (dir === 'left') {
-      if (idx > 0) { setFocus(list[idx - 1]); sfx('playMove'); }
-    } else if (dir === 'right') {
-      if (idx < list.length - 1) { setFocus(list[idx + 1]); sfx('playMove'); }
-    } else if (dir === 'up') {
+    const next = widgetNeighbour(focusEl, dir);
+    if (next) { setFocus(next); sfx('playMove'); }
+    else if (dir === 'up') {
       // Up from Widgets lands back on Carousel
       if (currentCat === 'emu') focusEmuCard(); else focusCard();
       sfx('playMove');
@@ -2098,6 +2159,7 @@ GamepadManager.on('action', ({ action }) => {
 
   if (modalOpen) {
     if (modalOpen === 'cover' && artAction(action)) return;
+    if (modalOpen === 'shop') return shopAction(action);
     if (action === 'b') {
       if (modalOpen === 'settings' && focusEl?.closest('#set-panel')) {
         setFocus($('set-cats').querySelector('.active')); sfx('playBack'); return;
@@ -2130,11 +2192,9 @@ GamepadManager.on('action', ({ action }) => {
       return activate();
     case 'b':
       if (getHomeZone() === 'emu') {
-        if (!$('emu-config').classList.contains('hidden')) {
-          showEmuPage(true);
-          $('emu-config').classList.add('hidden');
-          $('emu-grid').classList.remove('hidden');
-          focusEmuCard();
+        if (managingEmulators()) {
+          if (focusEl?.closest('#eh-rows')) return leaveEmuActions();
+          closeEmuManager();
           sfx('playBack');
           return;
         }
@@ -2155,6 +2215,7 @@ GamepadManager.on('action', ({ action }) => {
       return;
     case 'x':
       if (currentCat !== 'store') return openDetails();
+      if (focusEl?.closest('.offer')) return buyGame(storeSpot, focusEl.closest('.offer').dataset.store);
       focusTextInput($('store-q'));
       sfx('playMove');
       return;
@@ -2179,13 +2240,17 @@ GamepadManager.on('action', ({ action }) => {
     case 'rb':
       return cycleCategory(1);
     case 'lt':
-      return currentCat === 'store' ? pageStore(-1) : selectGame(Math.max(0, selectedIndex - 5));
+      return currentCat === 'store' || managingEmulators() ? pageStore(-1) : selectGame(Math.max(0, selectedIndex - 5));
     case 'rt':
-      return currentCat === 'store' ? pageStore(1) : selectGame(selectedIndex + 5);
+      return currentCat === 'store' || managingEmulators() ? pageStore(1) : selectGame(selectedIndex + 5);
   }
 });
 
 let padState = { connected: false, id: '' };
+function renderNickname() {
+  $('user-nickname').textContent = (!settings.nick || settings.nick === 'Giocatore 1' ? t('nick.default') : settings.nick).toUpperCase();
+}
+
 function renderPadLabel() {
   const pads = Array.from(navigator.getGamepads?.() || []).filter((pad) => pad?.connected);
   const activePads = pads.length ? pads : (padState.connected ? [{ id: padState.id }] : []);
@@ -2558,17 +2623,18 @@ function applySettings() {
   applyWidgets();
   PadIcons.apply(settings.glyphs);
   renderHints();
-  if (window.SFX) { SFX.enabled = settings.sfx !== false; SFX.volume = (settings.sfx_volume == null ? 70 : settings.sfx_volume) / 100; SFX.setMusicTrack(settings.music_track); SFX.setStyle(settings.sfx_style); }
+  if (window.SFX) { SFX.enabled = settings.sfx !== false; SFX.volume = (settings.sfx_volume == null ? 70 : settings.sfx_volume) / 100; SFX.setStyle(settings.sfx_style); }
   syncMusicScene();
   try {
     GamepadManager.rumbleEnabled = settings.rumble !== false;
     GamepadManager.rumbleScale = (settings.rumble_strength == null ? 100 : settings.rumble_strength) / 100;
   } catch (e) { /* noop */ }
-  $('user-nickname').textContent = (settings.nick || 'Giocatore 1').toUpperCase();
+  renderNickname();
 }
 
 function refreshI18n() {
   I18N.apply(document);
+  renderNickname();
   PadIcons.apply(settings.glyphs);
   renderPadLabel();
   renderCategories();
@@ -2614,7 +2680,7 @@ async function setSetting(path, value) {
       const fallback = path === 'hud_enabled' ? false : path === 'hud_mode' ? 'native' : path === 'hud_keyboard_shortcut' ? 'ctrl_alt_f10' : 'lb_rb_view_menu';
       setPath(settings, path, previous ?? fallback);
       applySettings();
-      showToast('Impossibile applicare la modifica al Control Center.', 'error');
+      showToast(t('set.hud_err'), 'error');
     }
   }
 }
@@ -2666,8 +2732,7 @@ function setCats() {
       group('set.g.audio',
         tg('sfx', 'set.sound', 'set.sound_d'),
         { ...sel('sfx_volume', 'set.volume', null, () => PCT([...new Set([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, settings.sfx_volume ?? 70])].sort((a, b) => a - b)), 70, Number), when: () => settings.sfx !== false },
-        { ...sel('sfx_style', 'set.sfx_style', 'set.sfx_style_d', () => [['feyora', 'FEYORA'], ['console', 'Console'], ['cinema', t('set.sfx_cinema')], ['arcade', 'Arcade'], ['zen', 'Zen']], 'feyora', previewSoundStyle), when: () => settings.sfx !== false },
-        { ...sel('music_track', 'set.music', 'set.music_d', () => [['home-ambience', t('set.music_home')], ['whales', t('set.music_whales')]], 'home-ambience', (v) => { if (window.SFX) SFX.setMusicTrack(v); return v; }), when: () => settings.sfx !== false }),
+        { ...sel('sfx_style', 'set.sfx_style', 'set.sfx_style_d', () => [['feyora', 'FEYORA'], ['console', 'Console'], ['cinema', t('set.sfx_cinema')], ['arcade', 'Arcade'], ['zen', 'Zen']], 'feyora', previewSoundStyle), when: () => settings.sfx !== false }),
       group('set.g.controller',
         { ...sel('glyphs', 'set.glyphs', 'set.glyphs_d', () => [['xbox', t('glyph.xbox')], ['ps', t('glyph.ps')]], 'xbox'), art: padArt },
         tg('virtual_keyboard', 'set.vkb', 'set.vkb_d'),
@@ -2681,6 +2746,8 @@ function setCats() {
         IS_LINUX ? tg('platforms.nexus', 'set.nexus', 'set.nexus_d') : tg('platforms.nexus', 'set.xbox', 'set.xbox_d'),
         tg('show_emu', 'set.emu', 'set.emu_d'),
         sel('sort', 'set.sort', 'set.sort_d', () => ['recent', 'hours', 'added'].map((k) => [k, t('sort.' + k)]), 'recent')),
+      ...(IS_LINUX ? [group('lc.title', ...(launcherRows || []).map(launcherRow),
+        { type: 'button', id: 'launchers_check', label: 'lc.check', desc: 'lc.check_d', icon: 'refresh', run: () => checkLaunchers() })] : []),
       group('set.g.accounts',
         { type: 'button', id: 'accounts_helper', label: 'helper.name', desc: 'helper.desc', icon: 'qr_code_2', run: () => { closeModal(); openSteamSetup(); } },
         { type: 'button', id: 'discord_window', label: 'dc.window', desc: 'dc.window_d', icon: 'forum', run: () => { closeModal(); openModal('discord'); } },
@@ -2722,17 +2789,17 @@ function setCats() {
           try {
             const response = await downloadPost('/api/system/update-components', {}, 'Magpie');
             const data = await response.json();
-            if (!response.ok) throw new Error(data.detail || 'Aggiornamento componenti non riuscito.');
-            showToast(data.installed_now ? `Magpie ${data.version} installato.` : data.updated ? `Magpie aggiornato alla versione ${data.version}.` : `Magpie ${data.version} è già aggiornato.`, 'system_update_alt');
-          } catch (error) { showToast(error.message || 'Aggiornamento componenti non riuscito.', 'error'); }
+            if (!response.ok) throw new Error(data.detail || t('mag.err'));
+            showToast(t(data.installed_now ? 'mag.installed' : data.updated ? 'mag.updated' : 'mag.current', { v: data.version }), 'system_update_alt');
+          } catch (error) { showToast(error.message || t('mag.err'), 'error'); }
         } },
         { type: 'button', id: 'install_gamebar_widget', label: 'set.gamebar', desc: 'set.gamebar_d', icon: 'widgets', when: () => !IS_LINUX, run: async () => {
           try {
             const response = await post('/api/system/install-gamebar-widget', {});
             const data = await response.json();
-            if (!response.ok) throw new Error(data.detail || 'Installazione Game Bar non riuscita.');
-            showToast('Installazione avviata. Completa la procedura nella finestra aperta.', 'widgets');
-          } catch (error) { showToast(error.message || 'Installazione Game Bar non riuscita.', 'error'); }
+            if (!response.ok) throw new Error(data.detail || t('gb.err'));
+            showToast(t('gb.started'), 'widgets');
+          } catch (error) { showToast(error.message || t('gb.err'), 'error'); }
         } }),
     ] },
     { id: 'system', label: 'set.cat.system', icon: 'settings', groups: [
@@ -2946,7 +3013,7 @@ function buildSetRow(def) {
       row.onclick = (event) => { if (!event.isTrusted) cycleSelect(def, 1); };   // solo A / Invio
       return row;
     }
-    row.innerHTML = left + `<span class="sel-ctl" aria-label="${esc(lbl)}"><button type="button" class="sel-step" data-step="-1" aria-label="Valore precedente" title="Valore precedente"><span class="material-symbols-outlined" aria-hidden="true">chevron_left</span></button><span class="sel-val">${esc(cur[1])}</span><button type="button" class="sel-step" data-step="1" aria-label="Valore successivo" title="Valore successivo"><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></button></span>`;
+    row.innerHTML = left + `<span class="sel-ctl" aria-label="${esc(lbl)}"><button type="button" class="sel-step" data-step="-1" aria-label="${esc(t('aria.prev'))}" title="${esc(t('aria.prev'))}"><span class="material-symbols-outlined" aria-hidden="true">chevron_left</span></button><span class="sel-val">${esc(cur[1])}</span><button type="button" class="sel-step" data-step="1" aria-label="${esc(t('aria.next'))}" title="${esc(t('aria.next'))}"><span class="material-symbols-outlined" aria-hidden="true">chevron_right</span></button></span>`;
     prim(row);
     row.onclick = () => cycleSelect(def, 1);
     row.querySelectorAll('.sel-step').forEach((button) => {
@@ -3228,14 +3295,14 @@ let downloads = [];
 let downloadsTimer = null;
 const STORE_CLIENT = { steam: 'Steam', epic: 'Epic Games', xbox: 'Nexus' };
 const DOWNLOAD_ICONS = { available: 'update', starting: 'hourglass_top', queued: 'schedule', downloading: 'download', paused: 'pause', error: 'error' };
-const INSTALL_ERRORS = ['playing', 'space', 'installed', 'closed_only', 'ignored', 'failed'];
+const INSTALL_ERRORS = ['playing', 'space', 'installed', 'closed_only', 'ignored', 'failed', 'busy', 'signin', 'xbox'];
 
 function downloadGame(item) {
   return { id: item.id, name: item.name, source: item.store === 'xbox' ? 'Nexus' : STORE_LABEL[item.store], category: 'download',
     poster_url: item.cover, banner_url: item.background, size_bytes: item.size, hours: 0, last_played: 0, download: item };
 }
 
-const installError = (reason) => t('dl.err.' + (INSTALL_ERRORS.includes(reason) ? reason : 'failed'));
+const installError = (reason, store = 'steam') => t('dl.err.' + (INSTALL_ERRORS.includes(reason) ? reason : 'failed'), { store: STORE_CLIENT[store] });
 // L'aggiornamento di un gioco che c'e' gia': si vede sulla sua copertina e si puo' giocare lo stesso.
 const gameUpdate = (g) => (g && !g.download ? downloads.find(({ id }) => id === g.id)?.download : undefined);
 const downloadPercent = (item) => (item.fraction === null || ['available', 'starting', 'error'].includes(item.status) ? '' : `${Math.floor(item.fraction * 100)}%`);
@@ -3323,26 +3390,45 @@ async function followDownloads() {
 
 async function manageInstall(action, item) {
   try {
-    const response = await post('/api/installs/' + action, { store: item.store, appid: item.appid });
-    if (!response.ok) throw new Error();
-    if (action !== 'forget') showToast(t(action === 'resume' ? 'dl.resuming' : 'dl.opening', { store: STORE_CLIENT[item.store] }), 'download');
-  } catch (e) { showToast(installError('failed'), 'error'); }
+    const response = await post('/api/installs/' + action, { store: item.store, appid: item.appid, control: Boolean(item.control) });
+    if (!response.ok) throw new Error((await response.json()).detail);
+    const said = { open: 'dl.opening', resume: 'dl.resuming', update: 'dl.resuming', pause: 'dl.pausing', cancel: 'dl.cancelled' }[action];
+    if (said) showToast(t(said, { store: STORE_CLIENT[item.store], name: item.name }), 'download');
+  } catch (e) { showToast(installError(e.message, item.store), 'error', 5000); }
   followDownloads();
 }
 
 // Che cosa fa A su un download, nello stesso ordine di openDownload.
-const downloadAction = (item) => (item.status === 'available' ? 'dl.update_now' : item.status === 'paused' && item.reason === 'closed' ? 'dl.resume' : item.status === 'error' ? 'dl.solve' : 'dl.show');
+const downloadAction = (item) => (item.control && ['starting', 'queued', 'downloading'].includes(item.status) ? 'dl.manage' : item.control && item.status === 'paused' ? 'dl.resume' : item.status === 'available' ? 'dl.update_now' : item.status === 'paused' && item.reason === 'closed' ? 'dl.resume' : item.status === 'error' ? 'dl.solve' : 'dl.show');
 
 function openDownload(game) {
   const item = game.download, store = STORE_CLIENT[item.store];
+  if (item.control) { openControlledDownload(game); return; }
   if (item.status === 'starting') { showToast(t('dl.wait', { store }), 'hourglass_top'); return; }
   if (item.status === 'paused' && item.reason === 'closed') { manageInstall('resume', item); return; }
   if (item.status !== 'error' || item.reason === 'store' || item.reason === 'space' && item.fraction) { manageInstall('open', item); return; }
   const retry = async (extra) => { if (!extra) await manageInstall('forget', item); installOwnedGame(item.appid, item.name, item.store, extra); };
-  openChoices(game, installError(item.reason), [
+  openChoices(game, installError(item.reason, item.store), [
     ['retry', 'refresh', t('dl.retry'), () => retry()],
     ['window', 'open_in_new', t('dl.window', { store }), () => retry({ window: true })],
     ['forget', 'close', t('dl.forget'), () => manageInstall('forget', item)]]);
+}
+
+// Un download che FEYORA comanda da se': si ferma, si riprende e si annulla da qui.
+function openControlledDownload(game) {
+  const item = game.download, store = STORE_CLIENT[item.store];
+  if (item.status === 'available') { manageInstall('update', item); return; }
+  const cancel = ['cancel', 'delete', t(item.update ? 'dl.stop' : 'dl.cancel'), () => manageInstall('cancel', item)];
+  if (item.status === 'error') {
+    openChoices(game, installError(item.reason, item.store), [
+      ['retry', 'refresh', t('dl.retry'), async () => { await manageInstall('forget', item); if (item.update) manageInstall('update', item); else installOwnedGame(item.appid, item.name, item.store); }],
+      ['window', 'open_in_new', t('dl.window', { store }), () => installOwnedGame(item.appid, item.name, item.store, { window: true })],
+      ['forget', 'close', t('dl.forget'), () => manageInstall('forget', item)]]);
+  } else if (item.status === 'paused') {
+    openChoices(game, item.reason === 'held' ? t('dl.held', { store }) : downloadText(item), [['resume', 'play_arrow', t('dl.resume'), () => manageInstall('resume', item)], cancel]);
+  } else {
+    openChoices(game, downloadText(item), [...(item.can_pause ? [['pause', 'pause', t('dl.pause'), () => manageInstall('pause', item)]] : []), cancel]);
+  }
 }
 
 // ---------------------------------------------------------------- Libreria: giochi da installare
@@ -3598,13 +3684,15 @@ function activateOwnedGame(game) {
 // Steam scarica in sottofondo, e se i dischi sono piu' d'uno prima si sceglie dove. Epic e Nexus
 // aprono la loro finestra: `extra` = { place } o { window: true }.
 async function installOwnedGame(appid, name, store = 'steam', extra = {}) {
+  // Nexus deve prima chiedere licenza e dimensioni: qualche secondo.
+  if (store === 'xbox' && !extra.window && !extra.place) showToast(t('dl.asking', { store: STORE_CLIENT[store] }), 'hourglass_top', 8000);
   try {
     const response = await post(`/api/${store}/install`, { appid, ...extra });
     const result = await response.json();
-    if (response.status === 409) throw new Error(installError(result.detail));
+    if (response.status === 409) throw new Error(installError(result.detail, store));
     if (!response.ok) throw new Error(result.detail || t('owned.error'));
     if (result.places) { chooseInstallPlace(appid, name, store, result); return; }
-    showToast(result.background ? t('dl.started', { name }) : t('owned.requested', { name, store: STORE_CLIENT[store] }), 'download', 5000);
+    showToast(result.background ? t('dl.started', { name, store: STORE_CLIENT[store] }) : t('owned.requested', { name, store: STORE_CLIENT[store] }), 'download', 5000);
     sfx('playSuccess');
     followDownloads();
   } catch (error) { showToast(error.message || t('owned.error'), 'error', 5000); sfx('playError'); }
@@ -3615,7 +3703,7 @@ function chooseInstallPlace(appid, name, store, { size, places }) {
   const note = size ? t('dl.where_size', { size: fmtSize(size) }) : t('dl.where');
   openChoices({ name, banner_url: game?.background_url, poster_url: game && ownedCover(game) }, note, places.map((place) => [
     place.id, 'hard_drive', place.main ? t('dl.main_disk') : place.label,
-    () => (place.enough ? installOwnedGame(appid, name, store, { place: place.id }) : showToast(installError('space'), 'error')),
+    () => (place.enough ? installOwnedGame(appid, name, store, { place: place.id }) : showToast(installError('space', store), 'error')),
     place.enough ? t('dl.free', { size: fmtSize(place.free) }) : t('dl.no_space', { size: fmtSize(place.free) })]));
 }
 
@@ -4222,7 +4310,7 @@ async function markCurrentEmuGameAsDlc() {
   try {
     const response = await post('/api/emu/dlc', { id: game.id, dlc: true });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || 'Impossibile aggiornare il titolo.');
+    if (!response.ok) throw new Error(result.detail || t('emu.dlc_err'));
     closeModal();
     await refreshEmuGames();
     showToast(`“${result.name || game.name}” segnato come DLC e rimosso dalla lista`, 'check_circle');
@@ -4246,8 +4334,9 @@ const EMU_SYSTEMS = {
   '3ds': ['Nintendo 3DS', '3DS', 'Azahar'],
   wiiu: ['Nintendo Wii U', 'Wii U', 'Cemu'],
   switch: ['Nintendo Switch', 'Switch', 'Eden'],
-  retroarch: ['Altre console', 'RetroArch', 'RetroArch'],
+  retroarch: ['', 'RetroArch', 'RetroArch'],
 };
+const emuSystemName = (platform) => EMU_SYSTEMS[platform]?.[0] || t('emu.other');
 const emuState = { platform: 'ps1', emulator: 'duckstation', installed: false, games_dir: '', core: '', cores: [] };
 let emuGames = [];
 let emuSelectedIndex = 0;
@@ -4367,102 +4456,205 @@ function focusEmuCard(scroll = true, take = true) {
   }
 }
 
-function renderEmuManager() {
-  const grid = $('emu-manager-grid');
-  if (!grid) return;
-  const helperCard = $('emu-helper-card');
-  if (helperCard) grid.before(helperCard);
-  // I pulsanti si ricreano: chi aveva il focus lo riprende, anche se nel frattempo ne sono comparsi altri.
-  const place = (el) => (el && grid.contains(el) ? { ...el.dataset } : null);
-  const focused = place(focusEl);
-  const behindModal = modalOpen ? place(prevFocus) : null;
-  const cards = document.createDocumentFragment();
-  const managerCount = $('emu-manager-count');
-  if (managerCount) managerCount.textContent = `${Object.keys(EMU_SYSTEMS).length} piattaforme`;
-  Object.entries(EMU_SYSTEMS).forEach(([platform, [name, label, emulator]]) => {
-    const status = emuManagerStatuses[platform];
-    const installed = Boolean(status?.installed);
-    const gameCount = emuGames.filter((game) => game.platform === platform).length;
-    const configured = Boolean(status?.games_dir);
-    const card = document.createElement('article');
-    card.className = `emu-manager-card ${emuState.platform === platform ? 'active' : ''}`;
-    const missing = status?.missing || '';
-    const [state, tone] = !status ? ['Controllo…', ''] : !installed ? ['Non rilevato', '']
-      : missing === 'bios' ? ['Manca il BIOS', 'todo'] : missing === 'folder' ? ['Manca la cartella', 'todo']
-        : status.manual_setup ? ['Installato', 'ready'] : ['Pronto', 'ready'];
-    const note = missing === 'bios' ? `Copialo in ${status.bios_dir} oppure invialo dal telefono`
-      : installed && status.automatic_setup ? 'Controller e grafica automatici'
-        : status?.manual_setup ? 'Configurazione al primo avvio' : '';
-    const coreSelect = platform === 'retroarch' && installed
-      ? `<label class="emu-core-picker">Core RetroArch<select data-f class="emu-core-select" aria-label="Core RetroArch"><option value="">${status.automatic_core ? 'Automatico' : 'Seleziona un core installato'}</option>${(status.cores || []).map((core) => `<option value="${esc(core.id)}" ${core.id === status.core ? 'selected' : ''}>${esc(core.name)} (${esc((core.extensions || []).slice(0, 5).join(', '))})</option>`).join('')}</select></label>`
-      : '';
-    const busy = emuBusy.get(emulator);
-    const actionLabel = installed ? (configured ? 'Cambia cartella giochi' : 'Aggiungi cartella giochi')
-      : busy ? 'Download in corso…' : 'Scarica in FEYORA';
-    card.innerHTML = `<div class="emu-manager-card-head"><span class="emu-manager-monogram">${esc(label.replace(/[^A-Z0-9]/gi, '').slice(0, 3).toUpperCase())}</span><span class="emu-manager-state ${tone}"><span class="emu-state-dot"></span>${state}</span></div><div class="emu-manager-card-title">${esc(emulator)}</div><div class="emu-manager-card-subtitle">${esc(name)}</div>${note ? `<span class="emu-manual-setup-tag" title="${esc(status.manual_setup || note)}">${esc(note)}</span>` : ''}<div class="emu-manager-card-meta"><span>${gameCount} ${gameCount === 1 ? 'gioco' : 'giochi'}</span><span>${status?.system_managed ? 'Gestito dal sistema' : (configured ? 'Cartella impostata' : 'Cartella da scegliere')}</span></div><button type="button" data-f class="emu-manager-action ${!installed || missing === 'folder' ? 'install' : ''}">${installed ? '<span class="material-symbols-outlined">folder_open</span>' : '<span class="material-symbols-outlined">download</span>'} ${actionLabel}</button>${coreSelect}`;
-    const action = card.querySelector('.emu-manager-action');
-    action.dataset.control = 'main';
-    action.dataset.platform = platform;
-    action.setAttribute('aria-label', `${actionLabel} ${emulator}`);
-    if (configured) {
-      card.querySelector('.emu-manager-card-meta').title = status.games_dir;
-      action.title = `Cartella attuale: ${status.games_dir}`;
-    }
-    // Non "disabled": perderebbe il focus proprio mentre si aspetta.
-    if (busy && !installed) action.setAttribute('aria-disabled', 'true');
-    action.onclick = () => (installed ? chooseEmuGamesFolder(platform) : changeEmulator(platform, 'install'));
-    if (installed) {
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.dataset.f = '';
-      open.dataset.platform = platform;
-      open.dataset.control = 'open';
-      open.className = 'emu-manager-action emu-manager-open';
-      open.setAttribute('aria-label', `Apri ${emulator}`);
-      open.innerHTML = '<span class="material-symbols-outlined">settings</span> Apri e configura';
-      open.onclick = () => openEmulator(platform);
-      action.after(open);
-    }
-    if (installed && status.updatable !== false) {
-      const update = document.createElement('button');
-      update.type = 'button';
-      update.dataset.f = '';
-      update.dataset.platform = platform;
-      update.dataset.control = 'update';
-      update.className = 'emu-manager-action emu-manager-update';
-      update.setAttribute('aria-label', `Aggiorna ${emulator}`);
-      update.innerHTML = '<span class="material-symbols-outlined">system_update_alt</span> ' + (busy ? 'Aggiornamento…' : 'Aggiorna');
-      if (busy) update.setAttribute('aria-disabled', 'true');
-      update.onclick = () => changeEmulator(platform, 'update');
-      card.querySelector('.emu-manager-open').after(update);
-    }
-    if (missing === 'bios') {
-      const bios = document.createElement('button');
-      bios.type = 'button';
-      bios.dataset.f = '';
-      bios.dataset.platform = platform;
-      bios.dataset.control = 'bios';
-      bios.className = 'emu-manager-action install';
-      bios.setAttribute('aria-label', `Invia il BIOS di ${emulator} dal telefono`);
-      bios.innerHTML = '<span class="material-symbols-outlined">qr_code_2</span> Invia il BIOS dal telefono';
-      bios.onclick = () => openSteamSetup('files');
-      action.before(bios);
-    }
-    const core = card.querySelector('.emu-core-select');
-    if (core) {
-      core.dataset.platform = platform;
-      core.dataset.control = 'core';
-      core.onchange = () => selectRetroArchCore(core.value);
-    }
-    cards.appendChild(card);
-  });
-  grid.replaceChildren(cards);
-  const again = ({ platform, control }) => {
-    const own = Array.from(grid.querySelectorAll('[data-f]')).filter((el) => el.dataset.platform === platform);
-    return own.find((el) => el.dataset.control === control) || own[0];
+// ---------------------------------------------------------------- Gestione emulatori
+// Stessa pagina del negozio: in alto la console scelta con cio' che si puo' fare, sotto le file.
+let emuSpot = '';           // console mostrata in alto
+let emuActing = null;       // tessera da cui si e' saliti ai comandi
+
+const emuCount = (platform) => emuGames.filter((game) => game.platform === platform).length;
+const emuGamesText = (n) => t(n === 1 ? 'emu.game_one' : 'emu.game_many', { n });
+
+// Che cosa manca per giocare: una cosa alla volta, come la dice il server.
+function emuStage(platform) {
+  const status = emuManagerStatuses[platform];
+  if (!status) return 'checking';
+  if (!status.installed) return 'missing';
+  return status.missing === 'bios' || status.missing === 'folder' ? status.missing : 'ready';
+}
+
+function emuActions(platform) {
+  const status = emuManagerStatuses[platform], stage = emuStage(platform), emulator = EMU_SYSTEMS[platform][2];
+  const busy = emuBusy.get(emulator);
+  if (stage === 'checking') return [];
+  if (stage === 'missing') {
+    return [{ id: 'install', icon: 'download', label: t(busy ? 'emu.downloading' : 'emu.install'), detail: emulator, busy, next: true, run: () => changeEmulator(platform, 'install') }];
+  }
+  const actions = [];
+  if (stage === 'bios') actions.push({ id: 'bios', icon: 'qr_code_2', label: t('emu.bios_send'), next: true, run: () => openSteamSetup('files') });
+  actions.push({ id: 'folder', icon: 'folder_open', label: t(status.games_dir ? 'emu.folder_change' : 'emu.folder_add'), next: stage === 'folder', run: () => chooseEmuGamesFolder(platform) });
+  actions.push({ id: 'open', icon: 'settings', label: t('emu.open'), run: () => openEmulator(platform) });
+  if (status.updatable !== false) actions.push({ id: 'update', icon: 'system_update_alt', label: t(busy ? 'emu.updating' : 'emu.update'), busy, run: () => changeEmulator(platform, 'update') });
+  if (platform === 'retroarch') {
+    const core = (status.cores || []).find(({ id }) => id === status.core);
+    actions.push({ id: 'core', icon: 'memory', label: t('emu.core'), detail: core?.name || t(status.automatic_core ? 'emu.core_auto' : 'emu.core_none'), run: chooseRetroArchCore });
+  }
+  return actions;
+}
+
+function emuNote(platform) {
+  const status = emuManagerStatuses[platform], stage = emuStage(platform);
+  if (stage === 'checking') return '';
+  if (stage === 'missing') return t('emu.note_missing');
+  if (stage === 'bios') return t('emu.note_bios', { path: status.bios_dir });
+  if (stage === 'folder') return t('emu.note_folder');
+  return status.automatic_setup ? t('emu.note_auto') : status.manual_setup ? t('emu.note_manual') : status.games_dir_label;
+}
+
+function showEmuSystem(platform) {
+  emuSpot = platform;
+  const hero = $('emu-hero'), stage = emuStage(platform), status = emuManagerStatuses[platform], games = emuCount(platform);
+  const changed = hero.dataset.console !== platform;
+  hero.classList.remove('empty');
+  hero.dataset.console = platform;
+  $('eh-bg').dataset.label = EMU_SYSTEMS[platform][1];
+  const tone = stage === 'ready' ? 'ready' : stage === 'bios' || stage === 'folder' ? 'todo' : '';
+  $('eh-tags').innerHTML = `<span class="${tone}">${esc(t('emu.state_' + stage))}</span>${status?.system_managed ? `<span>${esc(t('emu.system'))}</span>` : ''}`;
+  $('eh-title').textContent = emuSystemName(platform);
+  $('eh-name').innerHTML = `${esc(EMU_SYSTEMS[platform][2])}${games ? `<small>${esc(emuGamesText(games))}</small>` : ''}`;
+  $('eh-note').textContent = emuNote(platform);
+  const chosen = focusEl?.closest('#eh-rows .offer')?.dataset.action;
+  const actions = emuActions(platform);
+  // Non "disabled": perderebbe il focus proprio mentre si aspetta.
+  $('eh-rows').innerHTML = actions.map(({ id, icon, label, detail, busy, next }) => `<button type="button" class="offer${next ? ' next' : ''}" data-f data-action="${id}"${busy ? ' aria-disabled="true"' : ''}><span class="material-symbols-outlined" aria-hidden="true">${icon}</span><span>${esc(label)}${detail ? `<small>${esc(detail)}</small>` : ''}</span></button>`).join('');
+  actions.forEach(({ run }, i) => { $('eh-rows').children[i].onclick = run; });
+  if (chosen) setFocus($('eh-rows').querySelector(`[data-action="${chosen}"]`) || $('eh-rows').firstElementChild, false);
+  if (changed || !hero.querySelector('#eh-bg i.on')) showEmuArt(platform);
+}
+
+// Lo sfondo e' quello di un gioco della console; senza, resta la sua tinta con la sigla.
+let emuArtToken = 0;
+function showEmuArt(platform) {
+  const token = ++emuArtToken;
+  const sources = emuGames.filter((game) => game.platform === platform && game.banner_url).slice(0, 3).map((game) => game.banner_url);
+  const [first, second] = $('eh-bg').children;
+  const front = first.classList.contains('on') ? first : second, back = front === first ? second : first;
+  const swap = (url) => {
+    if (token !== emuArtToken) return;
+    if (url) { back.style.backgroundImage = `url("${url.replace(/"/g, '%22')}")`; back.classList.add('on'); }
+    front.classList.remove('on');
   };
-  if (behindModal) prevFocus = again(behindModal);
-  if (focused) setFocus(again(focused));
+  const next = () => {
+    const source = sources.shift();
+    if (!source) { swap(''); return; }
+    const image = new Image();
+    image.onload = () => swap(image.src);
+    image.onerror = () => { if (token === emuArtToken) next(); };
+    image.src = cachedImageUrl(source, 'background');
+  };
+  next();
+}
+
+function buildEmuConsole(platform) {
+  const stage = emuStage(platform), games = emuCount(platform), [, label, emulator] = EMU_SYSTEMS[platform];
+  const card = document.createElement('div');
+  card.className = `store-card emu-console ${stage === 'bios' || stage === 'folder' ? 'todo' : stage}`;
+  card.dataset.console = platform;
+  card.setAttribute('role', 'button');
+  card.setAttribute('aria-label', `${emuSystemName(platform)}, ${emulator}: ${t('emu.state_' + stage)}`);
+  const art = emuGames.find((game) => game.platform === platform && game.banner_url)?.banner_url;
+  const busy = emuBusy.get(emulator);
+  card.innerHTML = `<div class="sk-art">${art ? `<img alt="" loading="lazy" src="${esc(cachedImageUrl(art, 'store'))}">` : ''}<b>${esc(label)}</b></div>
+    <span class="sk-name">${esc(emulator)}</span><div class="sk-price"><b>${esc(busy ? t(busy === 'install' ? 'emu.downloading' : 'emu.updating') : t('emu.state_' + stage))}</b>${games ? `<span>${esc(emuGamesText(games))}</span>` : ''}</div>`;
+  const picture = card.querySelector('img');
+  if (picture) picture.onerror = () => picture.remove();
+  card.onclick = () => enterEmuActions(card);
+  return card;
+}
+
+function renderEmuManager() {
+  if (!managingEmulators()) return;
+  const host = $('emu-shelves');
+  const held = focusEl?.closest('.emu-console') ? focusEl.dataset.console : '';
+  const behind = modalOpen && prevFocus ? { console: prevFocus.dataset.console, action: prevFocus.dataset.action } : null;
+  const scrolled = new Map([...host.children].map((shelf) => [shelf.dataset.shelf, shelf.lastElementChild.scrollLeft]));
+  const all = Object.keys(EMU_SYSTEMS);
+  const shelves = [
+    ['todo', all.filter((platform) => ['bios', 'folder'].includes(emuStage(platform)))],
+    ['ready', all.filter((platform) => emuStage(platform) === 'ready')],
+    ['missing', all.filter((platform) => ['missing', 'checking'].includes(emuStage(platform)))],
+  ].filter(([, platforms]) => platforms.length);
+  host.replaceChildren(...shelves.map(([id, platforms]) => {
+    const box = document.createElement('section');
+    box.className = 'shelf';
+    box.dataset.shelf = id;
+    box.innerHTML = `<h2>${esc(t('emu.shelf_' + id))}<span>${platforms.length}</span></h2><div class="rail"></div>`;
+    box.lastElementChild.append(...platforms.map(buildEmuConsole));
+    return box;
+  }));
+  [...host.children].forEach((shelf) => { shelf.lastElementChild.scrollLeft = scrolled.get(shelf.dataset.shelf) || 0; });
+  const games = emuGames.length;
+  $('emu-note').textContent = games ? emuGamesText(games) : '';
+  showEmuSystem(EMU_SYSTEMS[emuSpot] ? emuSpot : shelves[0][1][0]);
+  if (emuActing) {
+    emuActing = emuConsole(emuSpot);
+    emuActing?.classList.add('chosen');
+  }
+  // Le tessere si ricreano: chi aveva il focus lo riprende, anche dietro una finestra.
+  if (held) focusStoreCard(emuConsole(held), false);
+  if (behind?.console) prevFocus = emuConsole(behind.console);
+  else if (behind?.action) prevFocus = $('eh-rows').querySelector(`[data-action="${behind.action}"]`) || $('eh-rows').firstElementChild;
+}
+
+const emuConsole = (platform) => $('emu-shelves').querySelector(`[data-console="${platform}"]`);
+
+function enterEmuManager() {
+  focusStoreCard(emuConsole(emuSpot) || $('emu-shelves').querySelector('.emu-console'), false);
+}
+
+function enterEmuActions(card) {
+  focusStoreCard(card);
+  const first = $('eh-rows').querySelector('.next') || $('eh-rows').firstElementChild;
+  if (!first) { sfx('playEdge'); return; }
+  emuActing = card;
+  card.classList.add('chosen');
+  setFocus(first, false);
+}
+
+function leaveEmuActions() {
+  $('emu-shelves').querySelectorAll('.chosen').forEach((card) => card.classList.remove('chosen'));
+  emuActing = null;
+  enterEmuManager();
+  sfx('playBack');
+}
+
+function closeEmuManager() {
+  emuActing = null;
+  showEmuPage(true);
+  $('emu-config').classList.add('hidden');
+  $('emu-grid').classList.remove('hidden');
+  focusEmuCard();
+}
+
+function navigateEmuManager(dir) {
+  const row = focusEl?.closest('#eh-rows .offer');
+  if (row) {
+    if (dir === 'up' && row.previousElementSibling) setFocus(row.previousElementSibling, false);
+    else if (dir === 'down' && row.nextElementSibling) setFocus(row.nextElementSibling, false);
+    else if (dir === 'left' || dir === 'down') leaveEmuActions();
+    return;
+  }
+  const close = $('emu-config-close'), helper = $('emu-helper-link');
+  if (focusEl === close || focusEl === helper) {
+    if (dir === 'down') enterEmuManager();
+    else if (dir === 'up') setFocus(document.querySelector('#cats-nav .tab[data-cat="emu"]'));
+    else setFocus(dir === 'right' ? helper : close);
+    return;
+  }
+  const card = focusEl?.closest('.emu-console');
+  if (!card) { enterEmuManager(); return; }
+  const next = shelfNeighbour(card, dir);
+  if (next) focusStoreCard(next);
+  else if (dir === 'up') setFocus(helper);
+}
+
+// Il core di RetroArch si sceglie dallo stesso menu del gioco.
+function chooseRetroArchCore() {
+  const status = emuManagerStatuses.retroarch || {};
+  const option = (id, name, detail) => [id || 'auto', id === (status.core || '') ? 'radio_button_checked' : 'radio_button_unchecked', name, () => selectRetroArchCore(id), detail];
+  const rows = [...(status.automatic_core ? [option('', t('emu.core_auto'), t('emu.core_auto_d'))] : []),
+    ...(status.cores || []).map((core) => option(core.id, core.name, (core.extensions || []).slice(0, 6).join(', ')))];
+  if (!rows.length) { showToast(t('emu.core_empty'), 'info'); return; }
+  openChoices({ name: 'RetroArch' }, t('emu.core'), rows);
 }
 
 async function refreshEmuManager() {
@@ -4470,7 +4662,7 @@ async function refreshEmuManager() {
     try {
       const response = await fetch(`/api/emu/status?platform=${encodeURIComponent(platform)}`);
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Stato non disponibile');
+      if (!response.ok) throw new Error(data.detail || 'status');
       return [platform, data];
     } catch (error) {
       return [platform, null];
@@ -4496,7 +4688,7 @@ function renderEmuGames() {
     card.setAttribute('role', 'button');
     const platformLabel = EMU_SYSTEMS[game.platform]?.[1] || game.platform_label || 'EMU';
     card.setAttribute('aria-label', `${game.name} · ${platformLabel}`);
-    card.innerHTML = `<div class="art flex-1 min-h-[150px]"><span class="emu-platform-badge">${esc(platformLabel)}</span><span class="emu-selected-chip">A SELEZIONATO</span><div class="emu-game-caption"><span class="emu-game-title">${esc(game.name)}</span><span class="emu-game-system">${esc(EMU_SYSTEMS[game.platform]?.[0] || game.platform_label || 'Emulatore')}</span></div></div>`;
+    card.innerHTML = `<div class="art flex-1 min-h-[150px]"><span class="emu-platform-badge">${esc(platformLabel)}</span><div class="emu-game-caption"><span class="emu-game-title">${esc(game.name)}</span><span class="emu-game-system">${esc(emuSystemName(game.platform))}</span></div></div>`;
     setArt(card.querySelector('.art'), game, artUrl(game));
     card.onmouseenter = () => {
       if (emuSelectedIndex !== index) { emuSelectedIndex = index; focusEmuCard(false); }
@@ -4511,7 +4703,7 @@ function renderEmuGames() {
   add.id = 'emu-add-tile';
   add.className = 'game-card rounded-lg add-tile emu-library-card';
   add.setAttribute('role', 'button');
-  add.innerHTML = `<div class="flex flex-col items-center justify-center gap-2 w-full text-on-surface-variant py-8"><span class="material-symbols-outlined text-[56px] text-primary">sports_esports</span><span class="font-headline-sm font-bold text-on-surface">Gestisci emulatori</span><span class="font-body-sm">Installa emulatori e aggiungi cartelle giochi</span></div>`;
+  add.innerHTML = `<div class="flex flex-col items-center justify-center gap-2 w-full text-on-surface-variant py-8"><span class="material-symbols-outlined text-[56px] text-primary">sports_esports</span><span class="font-headline-sm font-bold text-on-surface">${esc(t('emu.manage'))}</span><span class="font-body-sm">${esc(t('emu.manage_d'))}</span></div>`;
   add.onclick = openEmuConfiguration;
   grid.appendChild(add);
   renderEmuManager();
@@ -4522,11 +4714,11 @@ async function refreshEmuGames() {
   try {
     const response = await fetch('/api/emu/all-games', { cache: 'no-store' });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Impossibile leggere i giochi.');
+    if (!response.ok) throw new Error(data.detail || t('emu.err.games'));
     emuGames = sortGames(data.games || []);
   } catch (error) {
     emuGames = [];
-    showToast(error.message || 'Impossibile leggere i giochi', 'error');
+    showToast(error.message || t('emu.err.games'), 'error');
   }
   renderEmuGames();
   if (settings.sgdb_enabled) autoEmuArtwork();
@@ -4563,36 +4755,39 @@ function openEmuConfiguration() {
   $('home-widgets').classList.add('hidden');
   $('emu-grid').classList.add('hidden');
   $('emu-config').classList.remove('hidden');
-  $('emu-manager-overview').classList.remove('hidden');
-  $('emu-config-description').textContent = 'Installa un emulatore e aggiungi la cartella in cui tieni i tuoi giochi.';
+  emuActing = null;
+  emuSpot = emuGames[emuSelectedIndex]?.platform || '';
   renderEmuManager();
-  refreshEmuManager();
-  $('emu-config').scrollTop = 0;
-  setFocus($('emu-config-close'));
+  enterEmuManager();
+  const before = focusEl?.dataset.console;
+  refreshEmuManager().then(() => {        // finche' non ci si e' mossi si parte dalla prima fila
+    if (!managingEmulators() || modalOpen || emuActing || focusEl?.dataset.console !== before || emuGames[emuSelectedIndex]) return;
+    focusStoreCard($('emu-shelves').querySelector('.emu-console'), false);
+  });
 }
 
 async function launchEmuGame(path, name, platform = emuState.platform) {
   try {
     const response = await post('/api/emu/launch', { path, platform, name });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Avvio del gioco non riuscito.');
+    if (!response.ok) throw new Error(data.detail || t('emu.err.launch'));
     markGameRecentlyPlayed(path, data.last_played);
-    showToast(data.hud_warning || `Avvio di ${name || data.name}`, data.hud_warning ? 'warning' : 'sports_esports', data.hud_warning ? 7000 : 2500);
+    showToast(data.hud_warning || t('emu.launching', { name: name || data.name }), data.hud_warning ? 'warning' : 'sports_esports', data.hud_warning ? 7000 : 2500);
     sfx('playLaunch');
     if (window.SFX) SFX.setForeground(false);
-  } catch (error) { showToast(error.message || 'Avvio del gioco non riuscito', 'error', 8000); }
+  } catch (error) { showToast(error.message || t('emu.err.launch'), 'error', 8000); }
 }
 
 async function refreshEmuStatus() {
   try {
     const response = await fetch(`/api/emu/status?platform=${encodeURIComponent(emuState.platform)}`);
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Impossibile leggere lo stato.');
+    if (!response.ok) throw new Error(data.detail || t('emu.err.status'));
     Object.assign(emuState, data);
     emuManagerStatuses[emuState.platform] = data;
     renderEmuManager();
   } catch (error) {
-    showToast(error.message || 'Impossibile controllare lo stato degli emulatori.', 'error');
+    showToast(error.message || t('emu.err.status'), 'error');
   }
 }
 
@@ -4600,10 +4795,10 @@ async function openEmulator(platform) {
   try {
     const response = await post('/api/emu/open', { platform });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Apertura non riuscita.');
-    showToast(`Apertura di ${EMU_SYSTEMS[platform][2]}`, 'settings');
+    if (!response.ok) throw new Error(data.detail || t('emu.err.open'));
+    showToast(t('emu.opening', { name: EMU_SYSTEMS[platform][2] }), 'settings');
     if (window.SFX) SFX.setForeground(false);
-  } catch (error) { showToast(error.message || 'Apertura non riuscita', 'error'); }
+  } catch (error) { showToast(error.message || t('emu.err.open'), 'error'); }
 }
 
 async function selectRetroArchCore(core) {
@@ -4611,12 +4806,13 @@ async function selectRetroArchCore(core) {
   try {
     const response = await post('/api/emu/select', { platform: 'retroarch', emulator: 'retroarch', core });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Selezione core non riuscita.');
+    if (!response.ok) throw new Error(data.detail || t('emu.err.core'));
     if (emuManagerStatuses.retroarch) emuManagerStatuses.retroarch.core = core;
     await refreshEmuGames();
-    showToast(core ? 'Core RetroArch selezionato' : 'Core scelto in base al gioco', 'check_circle');
+    renderEmuManager();
+    showToast(t(core ? 'emu.core_done' : 'emu.core_auto_d'), 'check_circle');
   } catch (error) {
-    showToast(error.message || 'Selezione core non riuscita', 'error');
+    showToast(error.message || t('emu.err.core'), 'error');
   }
 }
 
@@ -4624,7 +4820,7 @@ async function changeEmulator(platform, operation) {
   const name = EMU_SYSTEMS[platform][2];
   if (emuBusy.has(name)) return;
   const installing = operation === 'install';
-  const failed = installing ? 'Installazione non riuscita.' : 'Aggiornamento non riuscito.';
+  const failed = t(installing ? 'emu.err.install' : 'emu.err.update');
   emuBusy.set(name, operation);
   emuState.platform = platform;
   try {
@@ -4636,11 +4832,9 @@ async function changeEmulator(platform, operation) {
     emuBusy.delete(name);
     await refreshEmuManager();
     // Chi e' rimasto sul pulsante del download si ritrova sul passo successivo.
-    const bios = document.querySelector(`#emu-manager-grid [data-platform="${platform}"][data-control="bios"]`);
-    if (installing && bios && focusEl?.dataset.control === 'main' && focusEl.dataset.platform === platform) setFocus(bios);
-    const next = { bios: ' Ora serve il BIOS.', folder: ' Ora aggiungi la cartella giochi.' }[emuManagerStatuses[platform]?.missing];
-    showToast(installing ? `${name} installato.${next || ' È pronto.'}`
-      : `${name} aggiornato. Configurazioni e giochi sono stati conservati.`, 'check_circle');
+    if (installing && !modalOpen && focusEl?.closest('#eh-rows') && emuSpot === platform) setFocus($('eh-rows').querySelector('.next') || $('eh-rows').firstElementChild, false);
+    const stage = emuStage(platform);
+    showToast(t(!installing ? 'emu.updated' : stage === 'bios' ? 'emu.installed_bios' : stage === 'folder' ? 'emu.installed_folder' : 'emu.installed', { name }), 'check_circle');
   } catch (error) {
     showToast(error.message || failed, 'error');
     emuBusy.delete(name);
@@ -4655,8 +4849,8 @@ function chooseEmuGamesFolder(platform = emuState.platform) {
   emuState.platform = platform;
   emuFolderPickerPlatform = platform;
   emuFolderPickerCurrent = '';
-  $('emu-folder-current').textContent = 'Scegli una posizione';
-  $('emu-folder-status').textContent = 'Caricamento delle cartelle…';
+  $('emu-folder-current').textContent = t('emu.pick');
+  $('emu-folder-status').textContent = t('emu.folders_loading');
   $('emu-folder-up').disabled = true;
   $('emu-folder-use').disabled = true;
   $('emu-folder-list').innerHTML = '';
@@ -4668,14 +4862,14 @@ async function loadEmuDirectories(path = '') {
   const list = $('emu-folder-list');
   const status = $('emu-folder-status');
   list.innerHTML = '';
-  status.textContent = 'Caricamento delle cartelle…';
+  status.textContent = t('emu.folders_loading');
   try {
     const query = path ? `?path=${encodeURIComponent(path)}` : '';
     const response = await fetch(`/api/emu/directories${query}`, { cache: 'no-store' });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Impossibile leggere le cartelle.');
+    if (!response.ok) throw new Error(data.detail || t('emu.err.folders'));
     emuFolderPickerCurrent = data.current || '';
-    $('emu-folder-current').textContent = emuFolderPickerCurrent || 'Posizioni rapide e unità disponibili';
+    $('emu-folder-current').textContent = emuFolderPickerCurrent || t('emu.places');
     $('emu-folder-up').disabled = !data.parent;
     $('emu-folder-up').onclick = () => loadEmuDirectories(data.parent);
     $('emu-folder-use').disabled = !emuFolderPickerCurrent;
@@ -4688,16 +4882,16 @@ async function loadEmuDirectories(path = '') {
       button.className = 'emu-folder-entry';
       button.dataset.path = entry.path;
       button.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">${path ? 'folder' : (entry.name.startsWith('Unità ') ? 'hard_drive' : 'folder_special')}</span><span>${esc(entry.name)}</span>`;
-      button.setAttribute('aria-label', `Apri cartella ${entry.name}`);
+      button.setAttribute('aria-label', t('emu.folder_open', { name: entry.name }));
       button.onclick = () => loadEmuDirectories(entry.path);
       list.appendChild(button);
     });
-    if (!list.children.length) list.innerHTML = '<div class="emu-folder-empty">Nessuna sottocartella disponibile in questa posizione.</div>';
-    status.textContent = `${(data.entries || []).length} cartelle`;
+    if (!list.children.length) list.innerHTML = `<div class="emu-folder-empty">${esc(t('emu.folders_none'))}</div>`;
+    status.textContent = t('emu.folders_count', { n: (data.entries || []).length });
     setFocus(list.querySelector('.emu-folder-entry') || ($('emu-folder-use').disabled ? $('emu-folder-cancel') : $('emu-folder-use')));
   } catch (error) {
-    status.textContent = error.message || 'Impossibile leggere le cartelle.';
-    list.innerHTML = '<div class="emu-folder-empty">Controlla di avere accesso a questa posizione, poi torna indietro e prova un’altra cartella.</div>';
+    status.textContent = error.message || t('emu.err.folders');
+    list.innerHTML = `<div class="emu-folder-empty">${esc(t('emu.folders_denied'))}</div>`;
     setFocus($('emu-folder-up').disabled ? $('emu-folder-cancel') : $('emu-folder-up'));
   }
 }
@@ -4707,22 +4901,22 @@ async function selectEmuGamesFolder() {
   const useButton = $('emu-folder-use');
   const status = $('emu-folder-status');
   useButton.disabled = true;
-  status.textContent = 'Aggiunta della cartella alla libreria…';
+  status.textContent = t('emu.folder_adding');
   try {
     const response = await post('/api/emu/games-folder', {
       platform: emuFolderPickerPlatform,
       folder: emuFolderPickerCurrent,
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.detail || 'Selezione cartella non riuscita.');
+    if (!response.ok) throw new Error(data.detail || t('emu.err.folder'));
     emuState.platform = emuFolderPickerPlatform;
     emuState.games_dir = data.games_dir;
     closeModal();
     await refreshEmuGames();
     await refreshEmuManager();
-    showToast('Cartella giochi aggiunta', 'folder');
+    showToast(t('emu.folder_added'), 'folder');
   } catch (error) {
-    status.textContent = error.message || 'Selezione cartella non riuscita.';
+    status.textContent = error.message || t('emu.err.folder');
     useButton.disabled = false;
   }
 }
@@ -4755,7 +4949,7 @@ async function loadStore(refresh = false) {
   } catch (e) {
     if (my !== storeState.token) return;
     storeState.tiles = [];
-    storeState.errors = { rete: 'connessione assente' };
+    storeState.errors = { rete: true };
   }
   storeState.mode = search ? 'search' : 'home';
   storeState.loading = false;
@@ -4800,10 +4994,102 @@ async function openStoreTile(tile, preferred = null) {
   const store = preferred || tile.best || Object.keys(tile.offers || {})[0];
   const url = storeOfferUrl(tile, preferred);
   if (!url) { showToast(t('toast.open_page_err'), 'error'); return; }
+  if (await openShopPage(tile, store, url)) return;
   if (await openUrl(url)) return;
   // Se il link dell'offerta non si apre, passa subito alla ricerca sullo store reale.
   const directUrl = storeSearchUrl(tile, store);
-  if (!directUrl || !await openUrl(directUrl, 'Apertura diretta')) showToast(t('toast.open_page_err'), 'error');
+  if (!directUrl || !await openUrl(directUrl)) showToast(t('toast.open_page_err'), 'error');
+}
+
+// ---- La pagina vera del negozio, dentro FEYORA (Linux). Accesso e pagamento restano fuori.
+const shopPane = async (...command) => {
+  try { return await window.pywebview.api.shop_page(...command); } catch (e) { return false; }
+};
+let shopOpen = null;               // { tile, store, ready }
+
+async function openShopPage(tile, store, url) {
+  if (!window.pywebview?.api?.shop_page) return false;
+  const offer = tile.offers[store], shown = shopOpen = { tile, store, ready: false };
+  $('shop-icon').textContent = STORE_ICONS[store];
+  $('sp-title-game').textContent = tile.title;
+  $('shop-store').textContent = STORE_LABEL[store];
+  $('shop-price').innerHTML = `${offer.discount > 0 ? `<i>-${offer.discount}%</i>` : ''}${esc(offerText(offer))}`;
+  $('shop-wait').textContent = t('store.opening', { store: STORE_LABEL[store] });
+  $('shop-note').textContent = '';
+  openModal('shop');
+  sfx('playOpen');
+  const head = $('shop-head').offsetHeight, foot = $('shop-note').offsetHeight;      // la finestra si sta ancora aprendo
+  if (await shopPane('open', url, head, foot)) return true;
+  if (shopOpen === shown) closeModal();
+  return false;
+}
+
+// Lo chiama shop_page.py.
+function shopEvent(message) {
+  if (!shopOpen || modalOpen !== 'shop') { shopPane('end'); return; }
+  if (message.event === 'ready') shopOpen.ready = true;
+  if (message.event === 'close') closeModal();
+  if (message.event === 'private') { $('shop-note').textContent = t('store.private', { store: STORE_LABEL[shopOpen.store] }); sfx('playEdge'); }
+  if (message.event === 'failed') {
+    const { tile, store } = shopOpen;
+    closeModal();
+    showToast(t('store.page_failed', { store: STORE_LABEL[store] }), 'error');
+    if (storeSpot === tile) setFocus($('sh-rows').querySelector(`[data-store="${store}"]`), false);
+  }
+}
+
+function shopAction(action) {
+  if (action === 'b') {
+    if (shopOpen?.ready) { $('shop-note').textContent = ''; shopPane('back'); } else closeModal();
+    return;
+  }
+  if (action === 'x') { buyGame(shopOpen.tile, shopOpen.store); return; }
+  if (!shopOpen?.ready) return;
+  if (['left', 'right', 'up', 'down', 'lt', 'rt'].includes(action)) { shopPane(action); sfx('playMove'); }
+  if (action === 'a') { $('shop-note').textContent = ''; shopPane('press'); sfx('playSelect'); }
+}
+
+// L'acquisto si fa nel negozio ufficiale. Al ritorno si guarda se il gioco e' entrato in libreria.
+let purchase = null;
+const ownedNow = async (bought) => {
+  const query = new URLSearchParams({ shop: bought.store, title: bought.title, url: bought.url });
+  try { return (await (await fetch(`/api/store/owned?${query}`)).json()).owned; } catch (e) { return null; }
+};
+
+async function buyGame(tile, store) {
+  const url = tile && storeOfferUrl(tile, store);
+  if (!url) { showToast(t('toast.open_page_err'), 'error'); return; }
+  const bought = { store, title: tile.title, url, at: Date.now(), checking: false };
+  ownedNow(bought).then((owned) => { if (owned === false) purchase = bought; });
+  sfx('playSelect');
+  try { await answerOf(await post('/api/store/buy', { store, url })); }
+  catch (e) {
+    purchase = null;
+    if (shopOpen) $('shop-note').textContent = t('toast.open_page_err');
+    else showToast(t('toast.open_page_err'), 'error');
+    return;
+  }
+  const note = t('store.buying', { store: STORE_LABEL[store] });
+  if (shopOpen) $('shop-note').textContent = note;       // un avviso resterebbe sotto la pagina del negozio
+  else showToast(note, 'shopping_cart', 6000);
+}
+
+async function checkPurchase() {
+  const bought = purchase;
+  if (!bought || bought.checking) return;
+  if (Date.now() - bought.at > 2 * 3600e3) { purchase = null; return; }
+  bought.checking = true;
+  for (const wait of [1500, 20000, 60000]) {           // il negozio puo' metterci un po' a dirlo
+    await new Promise((done) => setTimeout(done, wait));
+    if (purchase !== bought) return;
+    if (await ownedNow(bought) !== true) continue;
+    purchase = null;
+    ownedLibraryCache.delete(bought.store);
+    showToast(t('store.bought', { name: bought.title }), 'check_circle', 8000);
+    sfx('playSuccess');
+    return;
+  }
+  bought.checking = false;
 }
 
 const STORE_ICONS = { steam: 'desktop_windows', epic: 'storefront', xbox: 'sports_esports' };
@@ -4940,7 +5226,7 @@ function renderStore() {
   const host = $('store-shelves');
   const card = focusEl?.closest('.store-card');
   const held = card && host.contains(card) ? { key: card.dataset.key, shelf: card.closest('.shelf').dataset.shelf, at: [...card.parentNode.children].indexOf(card) } : null;
-  const names = { steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox', rete: 'Rete' };
+  const names = { steam: 'Steam', epic: 'Epic Games', xbox: 'Xbox', rete: t('tip.net') };
   const bad = Object.keys(storeState.errors).map((key) => names[key] || key);
   $('store-page').classList.toggle('loading', storeState.loading);
   $('store-note').textContent = storeState.loading ? t('store.loading') : bad.length ? t('store.unreachable', { list: bad.join(', ') })
@@ -4988,7 +5274,7 @@ const calmScroll = () => (settings.reduce_motion || matchMedia('(prefers-reduced
 function focusStoreCard(card, smooth = true) {
   if (!card) return;
   setFocus(card, false);
-  const rail = card.parentNode, shelf = rail.parentNode, host = $('store-shelves');
+  const rail = card.parentNode, shelf = rail.parentNode, host = shelf.parentNode;
   const behavior = smooth ? calmScroll() : 'auto';
   const edge = parseFloat(getComputedStyle(rail).paddingLeft) || 0;
   if (shelf.classList.contains('wrap')) {
@@ -5062,6 +5348,19 @@ function spatialNext(list, from, dir) {
   return best;
 }
 
+// La tessera accanto, in una pagina fatta di file.
+function shelfNeighbour(card, dir) {
+  const shelf = card.closest('.shelf');
+  if (shelf.classList.contains('wrap')) return spatialNext([...card.parentNode.children], card, dir);
+  if (dir === 'left') return card.previousElementSibling;
+  if (dir === 'right') return card.nextElementSibling;
+  // Nella fila accanto si va sulla tessera che sta piu' o meno sopra o sotto.
+  const row = dir === 'up' ? shelf.previousElementSibling : shelf.nextElementSibling;
+  const x = card.getBoundingClientRect().left;
+  const away = (item) => Math.abs(item.getBoundingClientRect().left - x);
+  return row && [...row.lastElementChild.children].reduce((a, b) => (away(b) < away(a) ? b : a));
+}
+
 function navigateStore(dir) {
   const q = $('store-q'), refresh = $('store-refresh');
   const tab = document.querySelector('#cats-nav .tab[data-cat="store"]');
@@ -5081,18 +5380,7 @@ function navigateStore(dir) {
   }
   const card = focusEl?.closest('.store-card');
   if (!card) { enterStore(); return; }
-  const shelf = card.closest('.shelf');
-  let next = null;
-  if (shelf.classList.contains('wrap')) next = spatialNext([...card.parentNode.children], card, dir);
-  else if (dir === 'left') next = card.previousElementSibling;
-  else if (dir === 'right') next = card.nextElementSibling;
-  else {
-    // Nella fila accanto si va sul gioco che sta piu' o meno sopra o sotto.
-    const row = dir === 'up' ? shelf.previousElementSibling : shelf.nextElementSibling;
-    const x = card.getBoundingClientRect().left;
-    const away = (item) => Math.abs(item.getBoundingClientRect().left - x);
-    if (row) next = [...row.lastElementChild.children].reduce((a, b) => (away(b) < away(a) ? b : a));
-  }
+  const next = shelfNeighbour(card, dir);
   if (next) focusStoreCard(next);
   else if (dir === 'up') setFocus(q);
 }
@@ -5207,6 +5495,7 @@ function bind() {
     }
     if (window.SFX) SFX.setForeground(true);
     markActivity();
+    checkPurchase();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -5265,7 +5554,7 @@ function bind() {
   $('br-open').onclick = () => openApp('browser');
   $('md-remove').onclick = removeCustom;
   $('store-refresh').onclick = () => loadStore(true);
-  $('emu-config-close').onclick = () => { showEmuPage(true); $('emu-config').classList.add('hidden'); $('emu-grid').classList.remove('hidden'); focusEmuCard(); };
+  $('emu-config-close').onclick = closeEmuManager;
   $('store-q').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') submitStoreSearch();
   });
@@ -5279,16 +5568,16 @@ function bind() {
     try {
       const response = await post('/api/system/install-gamebar-widget', {});
       const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.detail || onboardingText('startError'));
+      if (!response.ok || !result.ok) throw new Error(result.detail || t('ob.start_err'));
       gamebarInstallStarted = true;
-      $('first-run-status').textContent = onboardingText('waiting');
+      $('first-run-status').textContent = t('ob.waiting');
       $('first-run-status').classList.remove('error');
       if (gamebarStatusTimer) clearInterval(gamebarStatusTimer);
       gamebarStatusTimer = setInterval(refreshGamebarInstallStatus, 2500);
       setTimeout(() => { if (modalOpen === 'onboarding') refreshGamebarInstallStatus(); }, 1200);
     } catch (error) {
       gamebarInstallStarted = false;
-      $('first-run-status').textContent = onboardingText('startError') + (error.message || '');
+      $('first-run-status').textContent = t('ob.start_err') + ' ' + (error.message || '');
       $('first-run-status').classList.add('error');
       button.disabled = false;
     }
@@ -5329,6 +5618,7 @@ function bind() {
   $('ap-browse').onclick = browseArt;
   $('ap-search').onclick = () => showArtRow($('ap-search-row').hidden ? 'search' : '');
   $('ap-find').onclick = searchArt;
+  $('shop-buy').onclick = () => shopOpen && buyGame(shopOpen.tile, shopOpen.store);
   $('ap-google').onclick = openGoogle;
   $('ap-query').onkeydown = (event) => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); searchArt(); } };
   $('ap-note').onclick = () => closeGoogle();
@@ -5414,6 +5704,7 @@ async function init() {
   checkForFeyoraUpdate();
   await finishBootSequence(bootMinimum);
   if (IS_LINUX) post('/api/updates/check', {}).catch(() => {});
+  if (IS_LINUX && settings.update_check !== false) setTimeout(() => announceLauncherUpdates().catch(() => {}), 20000);
   let onboardingVersion = settings.onboarding_version || null;
   if (!onboardingVersion) {
     try { onboardingVersion = localStorage.getItem(ONBOARDING_VERSION_KEY); } catch (error) { /* storage can be disabled */ }
@@ -5429,18 +5720,18 @@ async function checkForFeyoraUpdate() {
   try {
     const result = await (await fetch('/api/system/update-check')).json();
     if (!result.available) return;
-    const notes = result.notes ? `\n\nNovità:\n${result.notes}` : '';
-    if (!window.confirm(`È disponibile FEYORA ${result.version}. Vuoi scaricare e installare l'aggiornamento?${notes}`)) return;
+    const notes = result.notes ? `\n\n${t('up.news')}\n${result.notes}` : '';
+    if (!window.confirm(t('up.ask', { v: result.version }) + notes)) return;
     updateWasAccepted = true;
-    const response = await downloadPost('/api/system/update-start', {}, 'Aggiornamento FEYORA');
+    const response = await downloadPost('/api/system/update-start', {}, t('up.name'));
     const started = await response.json();
-    if (!response.ok || !started.ok) throw new Error(started.detail || 'Aggiornamento non riuscito.');
-    window.alert(`Installer FEYORA ${started.version} verificato. Il launcher si chiuderà e verrà riaperto al termine.`);
+    if (!response.ok || !started.ok) throw new Error(started.detail || t('up.err'));
+    window.alert(t('up.ready', { v: started.version }));
     fetch('/api/quit', { method: 'POST' }).catch(() => {});
   } catch (error) {
     console.error('Controllo aggiornamenti FEYORA:', error);
     // Errori di rete del controllo silenzioso non interrompono l'avvio.
-    if (updateWasAccepted) window.alert(error.message || 'Aggiornamento FEYORA non riuscito.');
+    if (updateWasAccepted) window.alert(error.message || t('up.err'));
   }
 }
 

@@ -20,6 +20,7 @@ import time
 import epic_local
 import host
 import launch_options
+import nexus_core
 import scanner
 import steam_appinfo
 import steam_local
@@ -284,7 +285,17 @@ def check_updates(overlay: bool) -> list[str]:
         host.popen([program, "--autostart"], close_fds=True, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         opened.append("epic")
+    if nexus_core.available() and scanner.scan_nexus_games():
+        threading.Thread(target=_xbox_updates, name="feyora-xbox-updates", daemon=True).start()
+        opened.append("xbox")
     return opened
+
+
+def _xbox_updates() -> None:
+    try:
+        nexus_core.find_updates()
+    except nexus_core.CoreError as exc:     # senza accesso o con Nexus occupato si riprova domani
+        logging.info("Aggiornamenti Xbox non controllati: %s", exc)
 
 
 def forget(appid: str) -> None:
@@ -518,6 +529,38 @@ def epic_sizes(folder: str) -> dict[str, dict]:
 
 
 def _nexus_downloads() -> list[dict]:
+    rows = nexus_core.downloads()
+    return _nexus_window_downloads() if rows is None else [
+        item for item in map(_nexus_item, rows) if item]
+
+
+_PHASES = {"initializing", "metadata"}
+
+
+def _nexus_item(row: dict) -> dict | None:
+    """Un download che FEYORA comanda attraverso il Core di Nexus."""
+    product = str(row.get("productId") or "")
+    if not re.fullmatch(r"[A-Z0-9]{12}", product):
+        return None
+    known = xbox_library.known(row.get("baseProductId") or product) or xbox_library.known(product)
+    status, reason, progress = row.get("status"), "", row.get("progress")
+    if status == "running":
+        status = "starting" if row.get("phase") in _PHASES else "downloading"
+    elif status == "paused" and row.get("held"):
+        reason = "held"
+    elif status == "failed":
+        status, reason = "error", "xbox"
+    # Il gioco installato avra' lo stesso id: la tessera diventa lui senza spostarsi.
+    item = _item("xbox", product, row.get("gameId") or product, known.get("name") or str(row.get("title") or product),
+                 known.get("cover"), known.get("background"), status,
+                 None if progress is None else progress / 100, row.get("totalBytes") or 0, reason=reason,
+                 update=row.get("kind") == "update")
+    return {**item, "id": f"nexus_{row.get('gameId') or row.get('id')}", "control": True,
+            "can_pause": bool(row.get("canPause"))}
+
+
+def _nexus_window_downloads() -> list[dict]:
+    """Cio' che l'utente ha avviato dalla finestra di Nexus: se ne vede solo la presenza."""
     profile = scanner._nexus_profile_dir()
     waiting = scanner._read_nexus_json(profile / ".nexus-waiting-installs-v1.json") if profile else None
     found = []

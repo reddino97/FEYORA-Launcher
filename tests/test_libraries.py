@@ -243,6 +243,7 @@ class XboxTests(Files):
         self.write("answer.json", {"entitlements": [licence(self.A), licence(self.B), licence(self.C)]})
         with patch.object(store, "ms_games", return_value=names) as catalog, \
              patch.object(scanner, "scan_nexus_games", return_value=[{"nexus_products": [self.A]}]), \
+             patch.object(server.nexus_core, "available", return_value=False), \
              patch.object(server.host, "popen") as popen:
             result = server.xbox_games()
             server.xbox_games()

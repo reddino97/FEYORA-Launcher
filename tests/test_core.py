@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import shlex
+import subprocess
 import zipfile
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +20,30 @@ import epic_account
 import gamescope_hud
 import server
 import store
+
+
+class WindowsImportTests(unittest.TestCase):
+    def test_the_server_does_not_need_modules_that_windows_lacks(self):
+        code = """
+import sys
+import psutil, requests, uvicorn      # le librerie esterne hanno gia' le loro versioni per Windows
+class Missing:
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in ("fcntl", "pwd", "grp", "termios", "pty", "gi"):
+            raise ImportError(name)
+for name in ("fcntl", "pwd", "grp", "termios", "pty"):
+    sys.modules.pop(name, None)
+sys.meta_path.insert(0, Missing())
+import types
+sys.modules["launchers"] = types.ModuleType("launchers")      # caricato solo su Linux
+import server
+"""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", code], cwd=root, capture_output=True, text=True, timeout=60,
+                env={**os.environ, "PYTHONPATH": root, "FEYORA_DATA_DIR": folder})
+        self.assertEqual(result.returncode, 0, result.stderr[-800:])
 
 
 class LauncherDiscoveryTests(unittest.TestCase):
@@ -911,6 +936,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
     def test_epic_library_setting_cannot_be_forged(self):
         data = {"settings": {}}
         with patch.object(server, "load_data", return_value=data), patch.object(server, "save_data"), \
+             patch.object(server.epic_local, "available", return_value=False), \
              patch.object(server.epic_account, "is_connected", return_value=False):
             result = server.update_settings({"epic_library_enabled": True})
 
@@ -1135,7 +1161,7 @@ class SteamOwnedLibraryTests(unittest.TestCase):
                  patch.object(server.requests, "get", return_value=response), \
                  patch.object(server.sgdb, "covers", return_value=[{"url": "https://img.test/cover.jpg"}]), \
                  patch.object(server.sgdb, "backgrounds", return_value=[{"url": "https://img.test/bg.jpg"}]):
-                result = server.get_game_cover_options(game_id)
+                result = server.get_game_cover_options(game_id, "")
 
         self.assertEqual(result["suggestions"][0]["url"], "https://img.test/cover.jpg")
         self.assertEqual(result["background_suggestions"][0]["url"], "https://img.test/bg.jpg")

@@ -6,13 +6,16 @@ Per aggiungere o correggere una traduzione: modifica la riga della chiave in i18
 """
 import json, os, re, sys
 sys.path.insert(0, os.path.dirname(__file__))
-from i18n_part3 import T
+from i18n_part4 import T
 
 LANGS = [("it", "Italiano"), ("en", "English"), ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"),
          ("pt", "Português (Brasil)"), ("ru", "Русский"), ("zh", "中文（简体）"), ("ja", "日本語"), ("ko", "한국어"),
          ("tr", "Türkçe"), ("pl", "Polski")]
 codes = [c for c, _ in LANGS]
 
+# Testi salvati con la codifica sbagliata ("BibliothÃ¨que") o finiti nella colonna di un'altra lingua.
+GARBLED = re.compile("[ÃÂÐÑ][\u0080-\u00bf\u2018-\u2122]|ã[\u0080-\u00bf\u2018-\u2122]")
+SCRIPTS = {"ru": "[а-я]", "zh": "[一-龥]", "ja": "[ぁ-んァ-ン一-龥]", "ko": "[가-힣]"}
 errors = []
 for key, vals in T.items():
     if len(vals) != len(codes):
@@ -23,6 +26,10 @@ for key, vals in T.items():
         errors.append(f"{key}: segnaposto diversi tra le lingue {ph}")
     if any(not v.strip() for v in vals):
         errors.append(f"{key}: traduzione vuota")
+    for code, value in zip(codes, vals):
+        other = [name for name in SCRIPTS if name != code and re.search({"ru": "[а-я]", "ko": "[가-힣]", "ja": "[ぁ-んァ-ン]"}.get(name, "$^"), value, re.I)]
+        if GARBLED.search(value) or other or (code in SCRIPTS and value != vals[1] and not re.search(SCRIPTS[code], value, re.I)):
+            errors.append(f"{key}: testo rovinato o di un'altra lingua in {code}: {value!r}")
 if errors:
     print("\n".join(errors)); sys.exit(1)
 
@@ -35,6 +42,7 @@ js = f"""// GENERATO da tools/gen_i18n.py: non modificare a mano (modifica tools
   const I18N = {{
     langs: LANGS,
     lang: 'it',
+    has: (key) => key in DICT.it,
     t(key, vars) {{
       let s = (DICT[this.lang] && DICT[this.lang][key]) || DICT.en[key] || DICT.it[key] || key;
       if (vars) for (const k in vars) s = s.split('{{' + k + '}}').join(vars[k]);

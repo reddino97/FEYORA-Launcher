@@ -287,6 +287,14 @@
       { opacity: fast ? .55 : 0, translate: `${dir * (fast ? 14 : 28 + i * 12)}px 0px` },
       { opacity: 1, translate: '0px 0px' }], { ...SOFT, delay: fast ? 0 : i * 30 }));
   });
+  // Gestione emulatori: come nel negozio.
+  decorate('showEmuSystem', () => $('emu-hero').dataset.console, (old) => {
+    const now = $('emu-hero').dataset.console;
+    if (old === now) return;
+    const order = Object.keys(EMU_SYSTEMS), dir = Math.sign(order.indexOf(now) - order.indexOf(old)) || 1;
+    ['eh-title', 'eh-name', 'eh-note'].forEach((id, i) => play($(id), 'hero', [
+      { opacity: 0, translate: `${dir * (28 + i * 12)}px 0px` }, { opacity: 1, translate: '0px 0px' }], { ...SOFT, delay: i * 30 }));
+  });
   decorate('toggleStoreFavorite', null, (_old, tile) => {
     if (isStoreFavorite(tile) && focusEl?.isConnected) hearts(focusEl);
   });

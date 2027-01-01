@@ -42,11 +42,12 @@ FEYORA è un **Vibe-coded Game Launcher**: un progetto sviluppato con l'aiuto de
 
 - Rilevamento dei giochi installati da **Steam ed Epic Games**, anche mentre FEYORA è aperta: un gioco installato o rimosso si aggiorna da solo. La scansione si può sempre ripetere.
 - **Libreria** dei titoli posseduti ma non installati, divisa per store con LB/RB, con ricerca (Y) e ordinamento (X).
-- **Download in sottofondo** (Linux, Steam): scegliendo un gioco FEYORA lo affida a Steam, che lo scarica senza mostrare la sua finestra. Il disco si sceglie da solo; se ce n'è più di uno adatto, FEYORA chiede quale usare. Se Steam è già aperto viene riavviato nascosto, mai mentre un suo gioco è in esecuzione. Epic Games e Nexus aprono la propria finestra, perché l'installazione va confermata lì. Su Windows si apre sempre il client.
-- **Avanzamento nella Home** (Linux): la copertina si riempie con il download, con la percentuale per Steam ed Epic Games. Nexus non la comunica: si vede solo che il gioco è in arrivo.
+- **Download in sottofondo** (Linux, Steam): scegliendo un gioco FEYORA lo affida a Steam, che lo scarica senza mostrare la sua finestra. Il disco si sceglie da solo; se ce n'è più di uno adatto, FEYORA chiede quale usare. Se Steam è già aperto viene riavviato nascosto, mai mentre un suo gioco è in esecuzione. Epic Games apre la propria finestra, perché l'installazione va confermata lì. I giochi Xbox si scaricano dentro FEYORA, con il motore di Nexus; se Nexus è già aperto si usa la sua finestra. Su Windows si apre sempre il client.
+- **Avanzamento nella Home** (Linux): la copertina si riempie con il download, con la percentuale.
+- **Launcher** (Linux), in **Impostazioni → Libreria**: Steam, Epic Games e Nexus si installano da FEYORA se mancano, e FEYORA avvisa quando c'è un aggiornamento. Steam ed Epic richiedono Arch o CachyOS e la password di amministratore; Nexus arriva dalla sua pagina ufficiale.
 - **Aggiornamenti** (Linux): all'accensione FEYORA avvia Steam nascosto, ed Epic Games se l'overlay è acceso, perché controllino i giochi installati; quelli da aggiornare sono segnati sulla copertina. A scaricare è sempre il client, e Steam può rimandare un aggiornamento di qualche ora: **Aggiorna ora**, nelle **Opzioni** del gioco, apre i suoi download. Si disattiva in **Impostazioni → Generale**. Emulatori e Proton si aggiornano dalle loro pagine.
 - Con Steam ed Epic Games Launcher installati non serve collegare nessun account: FEYORA legge titoli, copertine e ore di gioco dai file che i client tengono sul PC, senza toccare le credenziali. Per nomi e immagini invia a Steam soltanto gli AppID. Il collegamento degli account resta disponibile per chi non ha il client.
-- Su Linux la libreria **Xbox**, Game Pass compreso, arriva da [Nexus Launcher](https://github.com/domsvoboda/nexus-launcher) e dal suo motore [Xodus](https://github.com/xodus-gaming/xodus), con un comando di sola lettura. L'accesso Microsoft si fa in Nexus, che si occupa anche dell'installazione.
+- Su Linux la libreria **Xbox**, Game Pass compreso, arriva da [Nexus Launcher](https://github.com/domsvoboda/nexus-launcher) e dal suo motore [Xodus](https://github.com/xodus-gaming/xodus), con un comando di sola lettura. L'accesso Microsoft si fa in Nexus. Su un disco Btrfs FEYORA aggiunge `~/Games/Xbox` alle cartelle di Nexus, che altrimenti dopo un riavvio può dare per interrotti i giochi già scaricati.
 - Su Windows vengono trovati i giochi installati con l'app Xbox.
 - Su Linux **Minecraft** compare da solo se [Prism Launcher](https://prismlauncher.org), da pacchetto o Flatpak, ha almeno un'istanza. La scheda è una sola: con più istanze, **Avvia gioco** chiede quale aprire, partendo dall'ultima giocata. Se Prism Launcher è già aperto sul desktop va prima chiuso, altrimenti il gioco partirebbe lì.
 - Aggiunta di altri programmi: su Linux si scelgono dal menu delle applicazioni del desktop, con le loro icone, oppure da un file; su Windows da un file `.exe`, `.lnk`, `.bat` o `.url`.
@@ -136,6 +137,8 @@ Il negozio permette di scoprire giochi e confrontare le offerte disponibili da *
 - Ricerca per titolo, anche con la tastiera virtuale.
 - Confronto dei prezzi disponibili, sconti e indicazione dell'offerta più conveniente tra quelle recuperate.
 - Preferiti del negozio e aggiornamento manuale dei risultati.
+- **Pagina del negozio** (Linux) dentro FEYORA, da usare col controller. Su Windows si apre il browser.
+- **Acquista** apre lo store ufficiale: accesso e pagamento avvengono solo lì, FEYORA non li gestisce e non li vede.
 - Selezione del paese e dei negozi da includere.
 - Integrazione facoltativa con **IsThereAnyDeal**, tramite chiave API.
 - Strumento nelle impostazioni per controllare la connessione ai servizi.
@@ -305,7 +308,7 @@ Le preferenze e le immagini personalizzate vengono conservate sul PC:
 
 Puoi aprire il percorso effettivamente utilizzato da **Impostazioni → Sistema**. Il backup si fa con FEYORA Helper; per una copia completa, comprese le immagini, chiudi FEYORA e copia la cartella dati. La variabile d'ambiente `FEYORA_DATA_DIR` permette di scegliere un percorso alternativo.
 
-Font, icone e risorse dell'interfaccia sono locali. Il brano facoltativo **balene e delfini** non è in questo repository, perché supera il limite di GitHub per un singolo file: chi compila dal codice usa la musica predefinita. Ricerca delle immagini, collegamento degli account, negozio e download degli emulatori richiedono una connessione; l'avvio dei giochi già presenti dipende anche dai requisiti dei rispettivi client e titoli.
+Font, icone e risorse dell'interfaccia sono locali. Ricerca delle immagini, collegamento degli account, negozio e download degli emulatori richiedono una connessione; l'avvio dei giochi già presenti dipende anche dai requisiti dei rispettivi client e titoli.
 
 Le chiavi SteamGridDB e IsThereAnyDeal sono facoltative: servono ad abilitare le rispettive integrazioni.
 

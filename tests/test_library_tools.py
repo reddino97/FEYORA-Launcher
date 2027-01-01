@@ -166,6 +166,9 @@ class StoreTests(unittest.TestCase):
         self.steam_obeys = True
 
     def run_command(self, command, **_options):
+        if command[0] == "pgrep":       # per Nexus si guarda anche la riga di comando
+            found = f"7 /usr/bin/{command[-1]}\n8 x --rust-core y\n" if command[-1] in self.running else "8 x --rust-core y\n"
+            return subprocess.CompletedProcess(command, 0, found)
         self.assertEqual(os.path.basename(command[-1]), "close-steam.sh")
         if self.steam_obeys:
             self.running.clear()
@@ -235,7 +238,7 @@ class StoreTests(unittest.TestCase):
                 with self.subTest(category=category, close=close), \
                      self.assertRaisesRegex(options.OptionsError, "closed_only"):
                     self.apply({"category": category, **extra}, {"log": True}, close=close)
-        self.commands.assert_not_called()
+        self.assertFalse([call for call in self.commands.call_args_list if call.args[0][0] != "pgrep"])
         self.assertEqual(self.text(self.user), LOCAL)
 
     def test_steam_is_closed_only_with_consent_and_never_during_a_game(self):

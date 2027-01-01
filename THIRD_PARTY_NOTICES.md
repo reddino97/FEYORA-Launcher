@@ -13,6 +13,10 @@ Il pacchetto originale Discord Social SDK resta fuori dal repository. La build o
 
 FEYORA non include né ridistribuisce nessuno dei due. Se l'utente li accende per un gioco, OptiScaler viene scaricato da Proton, mentre [NoExcuse-FG](https://github.com/versodv/NoExcuse-FG) (tutti i diritti riservati, uso personale e non commerciale) e la libreria [AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) vengono scaricati sul suo computer dalle pagine ufficiali, con la relativa licenza. La licenza di NoExcuse-FG vieta di integrarlo in altri programmi: prima di distribuire FEYORA ad altri con questa funzione serve il permesso dell'autore.
 
+## Nexus Launcher e Xodus
+
+FEYORA non include né ridistribuisce [Nexus Launcher](https://github.com/domsvoboda/nexus-launcher) (licenza MIT): lo scarica, su richiesta, dalla pagina ufficiale e ne avvia il motore. [nexus_core.py](nexus_core.py) ne segue il protocollo e [launchers.py](launchers.py) dispone i file come il suo programma di installazione.
+
 ## Suoni dell'interfaccia
 
 I file in `static/sounds`, tranne lo stile FEYORA, sono generati da [tools/build_sounds.py](tools/build_sounds.py), che stratifica, accorda e pareggia suoni di due librerie nel pubblico dominio:

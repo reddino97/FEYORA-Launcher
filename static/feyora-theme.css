@@ -268,7 +268,7 @@ html.reduce-motion :is(#ambient-canvas::before, #ambient-canvas::after) { animat
 #hero-size-pill { color: rgb(var(--c-on-surface)); }
 
 #actions-strip { gap: .75rem; }
-:is(#btn-play, #md-play, #dc-main, .emu-manager-action.install, .emu-folder-button.primary) {
+:is(#btn-play, #md-play, #dc-main, .emu-folder-button.primary) {
   border-radius: var(--fy-control-radius);
   background: var(--fy-action);
   color: rgb(var(--c-on-primary-container));
@@ -414,22 +414,13 @@ html.reduce-motion :is(#ambient-canvas::before, #ambient-canvas::after) { animat
 /* Le copertine si presentano come nella Home. */
 #emu-grid :is(.emu-game-caption, .emu-selected-chip, .emu-platform-badge) { display: none; }
 #emu-grid .art { min-height: 180px; }
-.emu-manager-card-title { font-size: 1.125rem; line-height: 1.35; }
-.emu-manager-card-subtitle, .emu-manager-card-meta,
-.emu-helper-copy span:last-child, .emu-core-picker, .emu-core-select,
 .emu-folder-header p, .emu-folder-path-row code, .emu-folder-status,
 .emu-folder-entry span:last-child, .emu-game-system {
   font-size: .875rem;
   line-height: 1.5;
 }
-.emu-manager-state, .emu-manual-setup-tag, .emu-platform-badge,
-.emu-selected-chip { font-size: .8125rem; line-height: 1.4; }
-.emu-manager-action, .emu-folder-button, #emu-helper-link,
-.emu-helper-copy strong, .emu-game-title { font-size: .9375rem; line-height: 1.4; }
-.emu-manager-card-subtitle, .emu-helper-copy strong, .emu-manager-state { white-space: normal; }
-.emu-manager-card-meta { gap: .5rem 1rem; }
-.emu-manager-card :is(.emu-manager-action, .emu-core-select) { min-height: 44px; }
-.emu-manager-card .emu-core-picker { gap: .5rem; }
+.emu-platform-badge, .emu-selected-chip { font-size: .8125rem; line-height: 1.4; }
+.emu-folder-button, .emu-game-title { font-size: .9375rem; line-height: 1.4; }
 .emu-folder-entry { min-height: 64px; }
 
 /* ==================== PANNELLI, FINESTRE E AVVISI ==================== */
@@ -491,11 +482,11 @@ html.reduce-motion :is(#ambient-canvas::before, #ambient-canvas::after) { animat
 #pad-hints:empty, #pad-hints[hidden], html.typing #pad-hints { display: none; }
 
 /* ==================== MOVIMENTO ==================== */
-#app :is(button, .store-card, .owned-game, .emu-manager-card) {
+#app :is(button, .store-card, .owned-game) {
   transition: background-color .18s ease, color .18s ease, transform .2s cubic-bezier(.2,.8,.2,1), scale .12s ease;
 }
 /* La pressione usa "scale", che si somma alle trasformazioni di ciascun elemento. */
-#app :is(#btn-play, #btn-menu, #btn-fav, #btn-details, #sp-prev, #sp-play, #sp-next, #dc-open, #br-open, .emu-manager-action):active:not(:disabled) { scale: .96; }
+#app :is(#btn-play, #btn-menu, #btn-fav, #btn-details, #sp-prev, #sp-play, #sp-next, #dc-open, #br-open):active:not(:disabled) { scale: .96; }
 html.reduce-motion #app button { scale: none; }
 @media (prefers-reduced-motion: reduce) {
   #app button { scale: none; }

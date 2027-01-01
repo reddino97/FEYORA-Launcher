@@ -215,30 +215,51 @@ def read_event(text: str, kind: str) -> dict | None:
             "sharp": artwork.is_sharp(kind, (width, height))}
 
 
-class GooglePane:
-    """La pagina di Google sopra quella di FEYORA. Tutti i metodi vanno chiamati nel ciclo GTK."""
+class WebPane:
+    """Un sito vero sopra la pagina di FEYORA. Tutti i metodi vanno chiamati nel ciclo GTK."""
+
+    script, folder, listener = "", "", ""       # script iniettato, cartella dei cookie, chi ascolta
 
     def __init__(self, window, page, notify=None):
         self.window, self.page = window, page      # Gtk.Window e la WebView di FEYORA
         self.notify = notify or self._tell
         self.overlay = self.view = None
-        self.kind, self.address = "cover", ""
+        self.address = ""
+
+    def allowed(self, address: str) -> bool:
+        raise NotImplementedError
+
+    def read(self, text: str) -> dict | None:
+        """Il messaggio della pagina, se ha la forma prevista."""
+        raise NotImplementedError
+
+    def prepare(self, view, webkit) -> None:
+        """Impostazioni proprie di una vista appena creata."""
+
+    def passes(self, address: str, target) -> bool:
+        """Se la pagina puo' andare a quell'indirizzo; "target" e' il riquadro indicato dal collegamento."""
+        return bool(target) or self.allowed(address)
+
+    def refused(self, address: str) -> None:
+        """L'utente ha scelto un collegamento che qui non si apre."""
 
     def _tell(self, message: dict) -> None:
-        self.page.evaluate_javascript(f"googleEvent({json.dumps(message)})", -1, None, None, None, None)
+        self.page.evaluate_javascript(f"{self.listener}({json.dumps(message)})", -1, None, None, None, None)
 
     def _build(self):
         from gi.repository import Gdk, Gtk, WebKit2 as webkit      # versione gia' scelta da pywebview
 
-        if not self.overlay:
-            child = self.window.get_child()
+        child = self.window.get_child()
+        if isinstance(child, Gtk.Overlay):
+            self.overlay = child
+        else:
             self.overlay = Gtk.Overlay()
             self.window.remove(child)
             self.overlay.add(child)
             self.window.add(self.overlay)
             self.overlay.show()
-        # Cookie propri, conservati: la risposta data a Google non va ripetuta ogni volta.
-        folder = os.path.join(paths.DATA_DIR, "google")
+        # Cookie propri, conservati: la risposta data al sito non va ripetuta ogni volta.
+        folder = os.path.join(paths.DATA_DIR, self.folder)
         os.makedirs(folder, mode=0o700, exist_ok=True)
         context = webkit.WebContext.new_with_website_data_manager(webkit.WebsiteDataManager(
             base_data_directory=folder, base_cache_directory=os.path.join(folder, "cache")))
@@ -248,7 +269,7 @@ class GooglePane:
         manager.connect("script-message-received::feyora", self._on_message)
         manager.register_script_message_handler_in_world("feyora", WORLD)
         manager.add_script(webkit.UserScript.new_for_world(
-            SCRIPT, webkit.UserContentInjectedFrames.TOP_FRAME,
+            self.script, webkit.UserContentInjectedFrames.TOP_FRAME,
             webkit.UserScriptInjectionTime.END, WORLD, None, None))
         view = webkit.WebView(web_context=context, user_content_manager=manager)
         view.set_background_color(Gdk.RGBA(.02, .03, .07, 1))
@@ -260,17 +281,17 @@ class GooglePane:
         view.connect("load-failed", self._on_failed, webkit)
         view.connect("web-process-terminated", lambda *_: self._give_up())
         view.set_no_show_all(True)
+        self.prepare(view, webkit)
         self.overlay.add_overlay(view)
         self.view = view
 
-    def open(self, query: str, kind: str, language: str, footer: int) -> None:
-        address = search_url(query, kind, language)
-        self.kind = kind
+    def load(self, address: str, header: int, footer: int) -> None:
         if self.view and self.address == address:
             self._show()
             return
         if not self.view:
             self._build()
+        self.view.set_margin_top(header)
         self.view.set_margin_bottom(footer)     # la riga dei tasti di FEYORA resta visibile
         self.address = address
         self.view.load_uri(address)
@@ -301,7 +322,7 @@ class GooglePane:
         self.notify({"event": "failed"})
 
     def _on_message(self, _manager, result) -> None:
-        message = read_event(result.get_js_value().to_string(), self.kind)
+        message = self.read(result.get_js_value().to_string())
         if message and self.view and self.view.get_visible():
             self.notify(message)
 
@@ -309,10 +330,10 @@ class GooglePane:
         if kind == webkit.PolicyDecisionType.RESPONSE:
             return False
         action = decision.get_navigation_action()
-        frame = action.get_frame_name()
         address = action.get_request().get_uri()
-        if kind == webkit.PolicyDecisionType.NEW_WINDOW_ACTION or (not frame and not allowed(address)):
+        if kind == webkit.PolicyDecisionType.NEW_WINDOW_ACTION or not self.passes(address, action.get_frame_name()):
             decision.ignore()
+            self.refused(address)
             return True
         return False
 
@@ -324,13 +345,30 @@ class GooglePane:
         cancelled = error.matches(webkit.network_error_quark(), webkit.NetworkError.CANCELLED)
         policy = error.domain == "WebKitPolicyError"
         if view is self.view and not cancelled and not policy:
-            logging.warning("Google Immagini non si apre: %s", error.message)
+            logging.warning("Pagina non aperta (%s): %s", self.folder, error.message)
             self._give_up()
         return True
 
 
-class ImageSearch:
+class GooglePane(WebPane):
+    script, folder, listener = SCRIPT, "google", "googleEvent"
+    kind = "cover"
+
+    def allowed(self, address: str) -> bool:
+        return allowed(address)
+
+    def read(self, text: str) -> dict | None:
+        return read_event(text, self.kind)
+
+    def open(self, query: str, kind: str, language: str, footer: int) -> None:
+        self.kind = kind
+        self.load(search_url(query, kind, language), 0, footer)
+
+
+class PaneCommands:
     """Quello che la pagina di FEYORA puo' chiedere, da qualsiasi thread."""
+
+    pane_class = None
 
     def __init__(self, window):
         self.window = window            # la finestra di pywebview
@@ -343,26 +381,29 @@ class ImageSearch:
             try:
                 work()
             except Exception:
-                logging.exception("Google Immagini")
+                logging.exception("Finestra web")
                 if self.pane:
                     self.pane._give_up()
             return False
         GLib.idle_add(step)
 
-    def _open(self, query: str, kind: str, language: str, footer: int) -> None:
+    def _open(self, *options) -> None:
         if not self.pane:
             from webview.platforms.gtk import BrowserView
             page = BrowserView.instances[self.window.uid].webview
-            self.pane = GooglePane(self.window.native, page)
-        self.pane.open(query, kind, language, footer)
+            self.pane = self.pane_class(self.window.native, page)
+        self.pane.open(*options)
 
-    def command(self, name: str, query="", kind="cover", language="it", footer=0) -> bool:
+    def check(self, *options) -> tuple | None:
+        """Cio' che serve ad aprire, controllato; None se non si puo'."""
+        raise NotImplementedError
+
+    def command(self, name: str, *options) -> bool:
         if name == "open":
-            query = " ".join(str(query).split())[:120]
-            if not query or kind not in KINDS:
+            checked = self.check(*options)
+            if checked is None:
                 return False
-            footer = min(400, max(0, int(footer)))
-            self._later(lambda: self._open(query, kind, str(language)[:2], footer))
+            self._later(lambda: self._open(*checked))
         elif self.pane and name in ("left", "right", "up", "down"):
             self._later(lambda: self.pane.run(f"move({json.dumps(name)})"))
         elif self.pane and name == "press":
@@ -372,3 +413,17 @@ class ImageSearch:
         elif self.pane and name == "end":
             self._later(self.pane.end)
         return True
+
+
+class ImageSearch(PaneCommands):
+    pane_class = GooglePane
+
+    def check(self, query="", kind="cover", language="it", footer=0):
+        query = " ".join(str(query).split())[:120]
+        if not query or kind not in KINDS:
+            return None
+        return query, kind, str(language)[:2], margin(footer)
+
+
+def margin(pixels) -> int:
+    return min(400, max(0, int(pixels)))

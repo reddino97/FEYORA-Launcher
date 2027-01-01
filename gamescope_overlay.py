@@ -22,6 +22,7 @@ import time
 import paths
 import session
 import session_services
+import translations
 from game_mods import NAMES as MODS
 from gamescope_discord import PadMouse
 from gamescope_hud import (BTN_MODE, EV_ABS, EV_KEY, _GamescopeHudHost,
@@ -185,7 +186,7 @@ class _OverlayHost(_GamescopeHudHost):
         self._sharp_until = 0.0
         self.sound = sound or SoundPlayer()
         self.overlay_state = state
-        self.labels = LABELS.get(language, LABELS["en"])
+        self.speak(language)
         self.section = 0
         self.data: dict = {}
         self._message = ("", 0.0)
@@ -205,6 +206,9 @@ class _OverlayHost(_GamescopeHudHost):
             lambda: self.worker.submit(self._refresh, False))
         super().__init__(state)
         self.worker.start()
+
+    def speak(self, language: str) -> None:
+        self.labels = translations.labels(LABELS, translations.language(language))
 
     def _play(self, cue: str, forward: bool = True) -> None:
         self.sound.play(cue, 0 if forward else LOWER.get(cue, 0))
@@ -1110,7 +1114,9 @@ def run(on_ready, language: str = "it") -> None:
     network = NetworkWatch(host.on_network_change)
     threading.Thread(target=_follow_remote, args=(_lines(0), host.mouse, {
         "launch": host.follow_launch, "app": lambda: host.follow_launch(True),
-        "client": host.forget_launch, "quiet": host.keep_quiet, "player": host.open_player}),
+        "client": host.forget_launch, "quiet": host.keep_quiet, "player": host.open_player,
+        **{f"language {code}": functools.partial(host.speak, code)
+           for code in translations.LANGUAGES}}),
                      name="FeyoraPhone", daemon=True).start()
     signal.signal(signal.SIGUSR1, lambda _signum, _frame: host.show_discord())
     signal.signal(signal.SIGUSR2, lambda _signum, _frame: host.open_discord())

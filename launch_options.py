@@ -437,7 +437,15 @@ def _pgrep(*arguments) -> bool:
 
 
 def client_running(category: str) -> bool:
-    return _pgrep("-x", CLIENTS[category][1])
+    if category != "nexus":
+        return _pgrep("-x", CLIENTS[category][1])
+    # Il Core avviato da nexus_core.py ha lo stesso nome, ma non e' la finestra di Nexus.
+    try:
+        found = host.run(["pgrep", "-u", str(os.getuid()), "-a", "-x", CLIENTS["nexus"][1]],
+                         capture_output=True, text=True, timeout=5, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise OptionsError("failed") from exc
+    return any("--rust-core" not in line.split() for line in found.splitlines())
 
 
 def steam_playing() -> bool:

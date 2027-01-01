@@ -177,6 +177,7 @@ class NativeApi:
     def __init__(self):
         self._window = None
         self._images = None
+        self._shop = None
 
     def google_images(self, name, *options):
         """Google Immagini sopra la pagina; False dove non si puo' e serve il browser."""
@@ -186,6 +187,15 @@ class NativeApi:
             from image_search import ImageSearch
             self._images = ImageSearch(self._window)
         return self._images.command(name, *options)
+
+    def shop_page(self, name, *options):
+        """La pagina di un negozio sopra FEYORA; False dove non si puo' e serve il browser."""
+        if not sys.platform.startswith("linux") or not self._window:
+            return False
+        if not self._shop:
+            from shop_page import Shop
+            self._shop = Shop(self._window)
+        return self._shop.command(name, *options)
 
     def toggle_fullscreen(self):
         if self._window:

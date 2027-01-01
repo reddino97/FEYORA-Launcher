@@ -7,7 +7,11 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 ### Aggiunto
 
 - **Libreria** ridisegnata: i giochi posseduti e non installati hanno una schermata intera, con sfondo e dettagli di quello scelto, ricerca (Y), ordinamento (X) e schede per store (LB/RB).
-- Linux: i giochi **Steam** si scaricano **in sottofondo**, senza passare dalla finestra di Steam. Il disco si sceglie da solo; se ce n'è più di uno adatto, FEYORA chiede quale usare. Epic Games e Nexus aprono la propria finestra, perché l'installazione va confermata lì.
+- Linux: i giochi **Steam** si scaricano **in sottofondo**, senza passare dalla finestra di Steam. Il disco si sceglie da solo; se ce n'è più di uno adatto, FEYORA chiede quale usare. Epic Games apre la propria finestra, perché l'installazione va confermata lì.
+- Linux: i giochi **Xbox** e Game Pass si scaricano **dentro FEYORA**, con la percentuale sulla copertina. Lavora il motore di Nexus, senza aprirne la finestra; se Nexus è già aperto, o se cambia versione in modo incompatibile, si usa la sua finestra come prima.
+- Linux: **Steam, Epic Games e Nexus si installano da FEYORA** se mancano, e FEYORA segnala i loro aggiornamenti, in **Impostazioni → Libreria**. Steam ed Epic arrivano dai pacchetti di Arch e CachyOS, con la password di amministratore; Nexus dalla sua pagina ufficiale, verificato con la sua impronta.
+- **Acquista**, nel negozio, apre il gioco nello store ufficiale: accesso e pagamento avvengono sempre lì, e FEYORA non li vede. Finito l'acquisto, il gioco compare nella libreria.
+- Linux: le **pagine dei prezzi** si aprono dentro FEYORA invece che nel browser e si usano col controller: la selezione passa da un elemento all'altro, LT/RT scorrono, X compra e B torna indietro. I cookie facoltativi vengono rifiutati.
 - Linux: nella Home la **copertina si riempie** man mano che il gioco si scarica, con la percentuale. Da lì si apre il download, si riprende se è in pausa e si riprova se non è riuscito.
 - Linux: **aggiornamenti dei giochi**. All'accensione FEYORA fa controllare a Steam, e a Epic Games con l'overlay acceso, se ci sono giochi da aggiornare, mostra quali e segue l'avanzamento sulla copertina. Si disattiva in **Impostazioni → Generale**.
 - L'icona degli emulatori è un gamepad rétro.
@@ -50,7 +54,6 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 - Linux: nell'overlay la sezione **Finestre**, per passare fra tutte le finestre aperte dentro FEYORA (giochi, Steam, Discord, browser, installazioni) senza chiuderle né ridurle. **X** chiude quella scelta, **Y** due volte la chiude con la forza.
 - Linux: **Mouse gamepad**, nella sezione Gioco dell'overlay, fa usare il controller come mouse nelle schermate che non lo supportano. Si ricorda programma per programma; **View** lo spegne.
 - Linux: nell'overlay la sezione **Arresta** con spegni, riavvia, sospendi e, su CachyOS, il riavvio per i giochi con Easy Anti-Cheat, senza password dopo aver installato la modalità gioco.
-- Scelta della musica ambientale tra il tema originale e i canti di balene e delfini.
 - Supporto iniziale per build Linux e integrazione degli store nativi.
 - Linux: nuovo overlay come finestra di Gamescope, sopra i giochi e il launcher, senza inserire codice nel gioco.
 - Linux: Control Center con volume di sistema nel launcher, con il tasto Guida.
@@ -74,6 +77,9 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 
 ### Modificato
 
+- **Riquadri della Home**: col controller ci si muove come li si vede. Sinistra e destra passano da un pulsante all'altro e ricominciano da capo, su e giù raggiungono **Apri Spotify**.
+- **Gestione emulatori** ridisegnata come il negozio: la console scelta in grande, con quello che si può fare, e sotto le file di quelle da completare, pronte e da installare.
+- **12 lingue ovunque**: anche overlay, FEYORA Helper e messaggi d'errore, prima solo in italiano o in inglese. L'overlay segue subito il cambio di lingua.
 - Linux: dentro Gamescope le finestre dei programmi si aprono a schermo intero e nitide, invece che piccole e ingrandite.
 - Linux: in modalità gioco l'overlay è sempre acceso, così da un programma bloccato si può sempre uscire.
 - **Meno temi**: FEYORA, Nero e Bianco, più la Beta. FEYORA Flat, Xbox Mode e PS5 diventano FEYORA con l'accento corrispondente (FEYORA, verde, azzurro), anche ripristinando un backup. Obsidian ora si chiama Nero e Bianco totale è Bianco: conservano il loro azzurro finché non si sceglie un altro accento.
@@ -93,7 +99,7 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 - Fila dei giochi: scorrimento continuo anche tenendo premuta la direzione, senza più il rimbalzo della tessera scelta. La prima tessera parte allineata al titolo.
 - Impostazioni ridisegnate in tutti i temi: voci raccolte in gruppi con un titolo, tema e formato delle tessere scelti da un'anteprima, comandi del controller sempre visibili in fondo.
 - Le impostazioni mostrano solo ciò che ha effetto: niente intensità dello sfondo se lo sfondo è spento, niente voci per Windows su Linux.
-- Un nuovo profilo parte con il tema FEYORA, le tessere verticali e la musica ambientale originale. Le scelte già salvate non cambiano.
+- Un nuovo profilo parte con il tema FEYORA e le tessere verticali. Le scelte già salvate non cambiano.
 - Linux: l'overlay è un vetro nero al 75% che sfoca il gioco in tempo reale, senza più prendere i colori della copertina.
 - Migliorati navigazione e selezione dei giochi, ordinamento dei titoli emulati e aggiornamento dell'ultimo avvio.
 - Aggiornati HUD e widget Xbox Game Bar, schermata iniziale, rete e flusso di onboarding.
@@ -103,6 +109,10 @@ Le modifiche rilevanti di FEYORA sono raccolte qui.
 
 ### Corretto
 
+- **Libreria**: risalendo l'elenco col controller, la selezione saltava sui pulsanti in alto prima di arrivare alla prima riga.
+- Home: dal pulsante delle catture le frecce muovevano i giochi invece di scorrere la barra in alto.
+- Windows: FEYORA compilata dal codice non partiva, perché cercava un modulo che esiste solo su Linux.
+- Alcuni testi della libreria erano illeggibili nelle lingue con accenti o con un altro alfabeto.
 - Home: il titolo del gioco non ha più un riquadro scuro intorno.
 - Linux: la **schermata di avvio** resta finché il gioco non disegna davvero, invece di sparire 30 secondi dopo la prima finestra. Steam, Epic, Nexus e gli altri launcher restano nascosti dietro; se una loro finestra aspetta una risposta, dopo dieci secondi un avviso dice di aprirla da Guida → Finestre. Senza overlay valgono ancora i 30 secondi.
 - Linux: la **tastiera virtuale** scrive anche nei giochi Windows, per esempio nella chat di Rocket League. Prima molti ignoravano i suoi tasti.

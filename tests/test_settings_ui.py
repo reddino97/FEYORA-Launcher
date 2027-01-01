@@ -15,11 +15,11 @@ class SettingsTests(unittest.TestCase):
 
     def test_a_new_profile_starts_with_the_feyora_look(self):
         settings = server._settings_with_defaults({})
-        self.assertEqual((settings["theme"], settings["tile_layout"], settings["music_track"]),
-                         ("aurora", "portrait", "home-ambience"))
+        self.assertEqual((settings["theme"], settings["tile_layout"]),
+                         ("aurora", "portrait"))
 
     def test_saved_choices_win_over_the_defaults(self):
-        saved = {"theme": "black", "tile_layout": "landscape", "music_track": "whales"}
+        saved = {"theme": "black", "tile_layout": "landscape"}
         settings = server._settings_with_defaults({"settings": dict(saved)})
         self.assertEqual({key: settings[key] for key in saved}, saved)
 

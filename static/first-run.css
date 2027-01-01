@@ -30,7 +30,7 @@
 .first-run-content { position:relative; z-index:1; width:min(100%,920px); max-height:100%; overflow:auto; padding:clamp(1rem,3vw,2.4rem); text-align:center; }
 .first-run-brand { justify-content:center; gap:.8rem; font-size:clamp(1.25rem,3vw,1.8rem); letter-spacing:.24em; animation:none; }
 .first-run-brand img { width:48px; height:48px; }
-.first-run-eyebrow { margin:clamp(1.3rem,3vh,2.1rem) 0 .45rem; color:#c5ed31; font:700 .72rem/1.4 'Manrope',sans-serif; letter-spacing:.22em; }
+.first-run-eyebrow { margin:clamp(1.3rem,3vh,2.1rem) 0 .45rem; color:#c5ed31; font:700 .72rem/1.4 'Manrope',sans-serif; letter-spacing:.22em; text-transform:uppercase; }
 #first-run-title { margin:0; color:#f7fafc; font:700 clamp(1.8rem,4.4vw,3rem)/1.12 'Sora','Manrope',sans-serif; letter-spacing:-.035em; }
 .first-run-intro { max-width:700px; margin:.9rem auto 1.4rem; color:#aeb9c7; font:400 clamp(.95rem,1.7vw,1.1rem)/1.65 'Manrope',sans-serif; }
 .first-run-features { display:grid; grid-template-columns:minmax(0,700px); justify-content:center; gap:.8rem; text-align:left; }

@@ -23,8 +23,9 @@ class SoundFX {
     this.lastMove = 0;
     this.moveGain = 1;
     this.currentScene = 'silent';
-    this.musicTrack = 'home-ambience';
-    this.music = this._musicAudio(this.musicTrack);
+    this.music = new Audio('/static/music/home-ambience.mp3');
+    this.music.loop = true;
+    this.music.preload = 'auto';
     this.musicTarget = 0;
     this.musicFade = null;
     this.bootFinished = false;
@@ -51,25 +52,6 @@ class SoundFX {
     this.bootAudio.addEventListener('canplay', () => {
       if (this.bootRequested) this.playEntrance();
     });
-  }
-
-  _musicAudio(track) {
-    const audio = new Audio(`/static/music/${track === 'whales' ? 'whales-dolphins' : 'home-ambience'}.mp3`);
-    audio.loop = true;
-    audio.preload = 'auto';
-    return audio;
-  }
-
-  setMusicTrack(track) {
-    track = track === 'whales' ? 'whales' : 'home-ambience';
-    if (track === this.musicTrack) return;
-    const wasPlaying = !this.music.paused;
-    const volume = this.music.volume;
-    this.music.pause();
-    this.musicTrack = track;
-    this.music = this._musicAudio(track);
-    this.music.volume = volume;
-    if (wasPlaying && this._unlocked) this._setMusicPlaying(true);
   }
 
   // Web Audio starts a sound at once and can pitch and place it; <audio> stays as a fallback
